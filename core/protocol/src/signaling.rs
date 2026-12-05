@@ -115,8 +115,8 @@ pub fn verify_signaling_auth(
     if now_ms.abs_diff(*timestamp_ms) > max_skew_ms {
         return Err(ProtocolError::Codec("auth timestamp skew exceeded".into()));
     }
-    let pub_id =
-        PublicIdentity::new(*public_key, *epoch).map_err(|e| ProtocolError::Codec(e.to_string()))?;
+    let pub_id = PublicIdentity::new(*public_key, *epoch)
+        .map_err(|e| ProtocolError::Codec(e.to_string()))?;
     if &pub_id.device_id != device_id {
         return Err(ProtocolError::Codec("device id mismatch".into()));
     }
