@@ -103,7 +103,9 @@ impl PassphraseKeyStore {
             .hash
             .ok_or_else(|| IdentityError::SealingFailed("missing argon2 output".into()))?;
         if raw_hash.len() < 32 {
-            return Err(IdentityError::SealingFailed("insufficient argon2 output".into()));
+            return Err(IdentityError::SealingFailed(
+                "insufficient argon2 output".into(),
+            ));
         }
         let mut kek = Zeroizing::new([0u8; 32]);
         kek.copy_from_slice(&raw_hash.as_bytes()[..32]);
@@ -144,7 +146,10 @@ impl KeyStore for PassphraseKeyStore {
         let cipher = ChaCha20Poly1305::new(Key::from_slice(kek.as_ref()));
         let plain = Zeroizing::new(
             cipher
-                .decrypt(Nonce::from_slice(&envelope.nonce), envelope.ciphertext.as_ref())
+                .decrypt(
+                    Nonce::from_slice(&envelope.nonce),
+                    envelope.ciphertext.as_ref(),
+                )
                 .map_err(|_| IdentityError::UnsealingFailed("decryption failed".into()))?,
         );
         if plain.len() != 32 {
@@ -175,9 +180,9 @@ impl WindowsDpapiKeyStore {
 impl KeyStore for WindowsDpapiKeyStore {
     fn seal_seed(&self, seed: &[u8; 32]) -> Result<SealedSeedEnvelope, IdentityError> {
         use std::ptr;
-        use windows_sys::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows_sys::Win32::Foundation::{LocalFree, HLOCAL};
         use windows_sys::Win32::Security::Cryptography::{
-            CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB, CryptProtectData,
+            CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
         };
 
         let in_blob = CRYPT_INTEGER_BLOB {
@@ -206,7 +211,9 @@ impl KeyStore for WindowsDpapiKeyStore {
             )
         };
         if ok == 0 {
-            return Err(IdentityError::SealingFailed(std::io::Error::last_os_error().to_string()));
+            return Err(IdentityError::SealingFailed(
+                std::io::Error::last_os_error().to_string(),
+            ));
         }
         // SAFETY: out_blob.pbData is valid for cbData bytes after CryptProtectData succeeds.
         let sealed = unsafe {
@@ -230,9 +237,9 @@ impl KeyStore for WindowsDpapiKeyStore {
         envelope: &SealedSeedEnvelope,
     ) -> Result<Zeroizing<[u8; 32]>, IdentityError> {
         use std::ptr;
-        use windows_sys::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows_sys::Win32::Foundation::{LocalFree, HLOCAL};
         use windows_sys::Win32::Security::Cryptography::{
-            CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB, CryptUnprotectData,
+            CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
         };
 
         if envelope.backend != SealingBackend::WindowsDpapi {
@@ -264,7 +271,9 @@ impl KeyStore for WindowsDpapiKeyStore {
             )
         };
         if ok == 0 {
-            return Err(IdentityError::UnsealingFailed(std::io::Error::last_os_error().to_string()));
+            return Err(IdentityError::UnsealingFailed(
+                std::io::Error::last_os_error().to_string(),
+            ));
         }
 
         // SAFETY: out_blob.pbData is valid for cbData bytes after CryptUnprotectData succeeds.

@@ -38,7 +38,9 @@ impl NumericConnectionId {
         if digits.len() != 9 || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return Err(IdentityError::InvalidNumericId);
         }
-        let parsed: u32 = digits.parse().map_err(|_| IdentityError::InvalidNumericId)?;
+        let parsed: u32 = digits
+            .parse()
+            .map_err(|_| IdentityError::InvalidNumericId)?;
         if parsed < MIN_NUMERIC_ID {
             return Err(IdentityError::InvalidNumericId);
         }
@@ -74,7 +76,10 @@ mod tests {
         let formatted = nid.formatted();
         assert_eq!(formatted.len(), 11);
         assert_eq!(NumericConnectionId::parse(&formatted).unwrap(), nid);
-        assert_eq!(NumericConnectionId::parse(&nid.as_u32().to_string()).unwrap(), nid);
+        assert_eq!(
+            NumericConnectionId::parse(&nid.as_u32().to_string()).unwrap(),
+            nid
+        );
     }
 
     #[test]

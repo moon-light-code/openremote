@@ -66,8 +66,12 @@ impl DeviceId {
     }
 
     pub fn from_canonical_string(input: &str) -> Result<Self, IdentityError> {
-        let encoded = input.strip_prefix("or_").ok_or(IdentityError::InvalidDeviceId)?;
-        let raw = bs58::decode(encoded).into_vec().map_err(|_| IdentityError::InvalidDeviceId)?;
+        let encoded = input
+            .strip_prefix("or_")
+            .ok_or(IdentityError::InvalidDeviceId)?;
+        let raw = bs58::decode(encoded)
+            .into_vec()
+            .map_err(|_| IdentityError::InvalidDeviceId)?;
         if raw.len() != 32 {
             return Err(IdentityError::InvalidDeviceId);
         }
@@ -129,7 +133,8 @@ impl PublicIdentity {
         let vk = VerifyingKey::from_bytes(&self.public_key)
             .map_err(|_| IdentityError::InvalidPublicKey)?;
         let sig = Signature::from_bytes(&signature.to_bytes());
-        vk.verify_strict(message, &sig).map_err(|_| IdentityError::InvalidSignature)
+        vk.verify_strict(message, &sig)
+            .map_err(|_| IdentityError::InvalidSignature)
     }
 }
 

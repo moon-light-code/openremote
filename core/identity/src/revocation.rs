@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::IdentityError;
 use crate::keys::{
-    DeviceId, PublicIdentity, Signature64, revocation_transcript, rotation_transcript,
+    revocation_transcript, rotation_transcript, DeviceId, PublicIdentity, Signature64,
 };
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
