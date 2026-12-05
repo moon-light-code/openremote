@@ -435,7 +435,8 @@ fn derive_session_keys(
 
     let hk = Hkdf::<Sha256>::new(Some(&salt), shared.as_bytes());
     let mut okm = Zeroizing::new([0u8; 68]);
-    hk.expand(SESSION_KDF_INFO, okm.as_mut()).map_err(|_| SecurityError::CipherFailed)?;
+    hk.expand(SESSION_KDF_INFO, okm.as_mut())
+        .map_err(|_| SecurityError::CipherFailed)?;
 
     let mut c2s = Zeroizing::new([0u8; 32]);
     let mut s2c = Zeroizing::new([0u8; 32]);
@@ -489,7 +490,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(accepted.peer_identity.device_id, client_id.device_id());
-        assert_eq!(accepted.requested_permissions, SessionPermissions::full_control());
+        assert_eq!(
+            accepted.requested_permissions,
+            SessionPermissions::full_control()
+        );
 
         let completed = ctx
             .complete_with_server_hello(
@@ -501,8 +505,14 @@ mod tests {
             .unwrap();
 
         assert_eq!(completed.peer_identity.device_id, server_id.device_id());
-        assert_eq!(completed.supported_methods, vec![AuthMethod::TemporaryPassword]);
-        assert_eq!(completed.session_keys.sas_code, accepted.session_keys.sas_code);
+        assert_eq!(
+            completed.supported_methods,
+            vec![AuthMethod::TemporaryPassword]
+        );
+        assert_eq!(
+            completed.session_keys.sas_code,
+            accepted.session_keys.sas_code
+        );
 
         let mut c_cipher = SessionCipher::new_initiator(&completed.session_keys);
         let mut s_cipher = SessionCipher::new_responder(&accepted.session_keys);

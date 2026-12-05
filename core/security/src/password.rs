@@ -16,7 +16,9 @@ pub struct PasswordManager;
 impl PasswordManager {
     pub fn hash_password(plaintext: &str) -> Result<String, SecurityError> {
         if plaintext.is_empty() {
-            return Err(SecurityError::PasswordHash("password must not be empty".into()));
+            return Err(SecurityError::PasswordHash(
+                "password must not be empty".into(),
+            ));
         }
         let mut salt_bytes = [0u8; 16];
         OsRng.fill_bytes(&mut salt_bytes);
@@ -31,7 +33,9 @@ impl PasswordManager {
     pub fn verify_password(plaintext: &str, stored_phc: &str) -> Result<bool, SecurityError> {
         let parsed = PasswordHash::new(stored_phc)
             .map_err(|e| SecurityError::PasswordHash(e.to_string()))?;
-        Ok(Argon2::default().verify_password(plaintext.as_bytes(), &parsed).is_ok())
+        Ok(Argon2::default()
+            .verify_password(plaintext.as_bytes(), &parsed)
+            .is_ok())
     }
 }
 
