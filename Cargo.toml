@@ -4,6 +4,7 @@ members = [
     "core/identity",
     "core/protocol",
     "core/security",
+    "core/discovery",
 ]
 
 [workspace.package]
@@ -18,18 +19,37 @@ blake3 = "1.5"
 bs58 = "0.5"
 chacha20poly1305 = "0.10"
 ed25519-dalek = "2.1"
+futures = "0.3"
 hex = "0.4"
 hkdf = "0.12"
 hmac = "0.12"
+libp2p = { version = "0.55", features = [
+    "dns",
+    "ed25519",
+    "identify",
+    "kad",
+    "macros",
+    "noise",
+    "rendezvous",
+    "tcp",
+    "tokio",
+    "yamux",
+] }
+mdns-sd = "0.13"
 openremote-identity = { path = "core/identity" }
 openremote-protocol = { path = "core/protocol" }
+openremote-security = { path = "core/security" }
 postcard = { version = "1.0", features = ["alloc"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 subtle = "2.6"
 thiserror = "2.0"
+tokio = { version = "1.40", features = ["full"] }
+tracing = "0.1"
+url = "2.5"
 windows-sys = "0.59"
 x25519-dalek = { version = "2.0", features = ["static_secrets"] }
 zeroize = { version = "1.8", features = ["derive"] }
