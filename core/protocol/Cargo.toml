@@ -1,0 +1,12 @@
+[package]
+name = "openremote-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+openremote-identity.workspace = true
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true
