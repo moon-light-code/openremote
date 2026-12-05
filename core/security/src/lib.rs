@@ -9,8 +9,8 @@ pub mod replay;
 use thiserror::Error;
 
 pub use auth::{
-    AcceptedHandshake, CompletedHandshake, DtlsBindingRole, HandshakeContext,
-    MAX_HANDSHAKE_SKEW_MS, SessionCipher, SessionGuard, SessionKeys, respond_to_client_hello,
+    respond_to_client_hello, AcceptedHandshake, CompletedHandshake, DtlsBindingRole,
+    HandshakeContext, SessionCipher, SessionGuard, SessionKeys, MAX_HANDSHAKE_SKEW_MS,
 };
 pub use password::{
     AccessTokenRecord, IssuedAccessToken, PasswordManager, TemporaryPasswordIssue,
