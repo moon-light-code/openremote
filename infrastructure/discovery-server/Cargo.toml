@@ -12,6 +12,7 @@ openremote-identity.workspace = true
 openremote-security.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+subtle.workspace = true
 tokio.workspace = true
 tokio-postgres.workspace = true
 tracing.workspace = true
