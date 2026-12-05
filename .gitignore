@@ -1,0 +1,52 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+Cargo.lock
+
+# Secrets, keys, and signing material (NEVER commit private keys)
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+.env
+.env.*
+!.env.example
+
+# Node / Tauri Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+apps/windows/ui/dist/
+apps/windows/src-tauri/target/
+apps/windows/src-tauri/gen/
+
+# Android / Gradle
+apps/android/.gradle/
+apps/android/build/
+apps/android/*/build/
+apps/android/local.properties
+apps/android/app/src/main/jniLibs/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Docker / Local Infra Runtime Data
+infrastructure/docker/data/
+*.db
+*.sqlite
+*.sqlite3
+
+# IDEs & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
