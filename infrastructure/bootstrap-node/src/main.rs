@@ -140,7 +140,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             SwarmEvent::Behaviour(BootstrapBehaviourEvent::Rendezvous(
                 rendezvous::server::Event::PeerRegistered { peer, registration },
             )) => {
-                tracing::debug!("Rendezvous registered peer {peer} in {}", registration.namespace);
+                tracing::debug!(
+                    "Rendezvous registered peer {peer} in {}",
+                    registration.namespace
+                );
             }
             _ => {}
         }
