@@ -1,0 +1,18 @@
+[package]
+name = "openremote-networking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bytes.workspace = true
+hex.workspace = true
+openremote-identity.workspace = true
+openremote-protocol.workspace = true
+openremote-security.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+webrtc.workspace = true
