@@ -1,0 +1,438 @@
+use std::sync::Arc;
+
+use bytes::Bytes;
+use openremote_protocol::WireEnvelope;
+use openremote_security::SessionCipher;
+use tokio::sync::{mpsc, watch, Mutex};
+use webrtc::api::media_engine::MediaEngine;
+use webrtc::api::setting_engine::SettingEngine;
+use webrtc::api::APIBuilder;
+use webrtc::data_channel::data_channel_message::DataChannelMessage;
+use webrtc::data_channel::RTCDataChannel;
+use webrtc::ice_transport::ice_candidate::RTCIceCandidateInit;
+use webrtc::ice_transport::ice_connection_state::RTCIceConnectionState;
+use webrtc::peer_connection::configuration::RTCConfiguration;
+use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
+use webrtc::peer_connection::RTCPeerConnection;
+
+use crate::error::NetworkError;
+use crate::sdp::{classify_candidate_pair, extract_sdp_dtls_fingerprint};
+
+const CONTROL_CHANNEL_LABEL: &str = "openremote-ctrl";
+
+pub struct PeerSessionTransport {
+    pc: Arc<RTCPeerConnection>,
+    data_channel: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
+    cipher: Arc<Mutex<Option<SessionCipher>>>,
+    local_candidates_rx: mpsc::UnboundedReceiver<RTCIceCandidateInit>,
+    ice_state_rx: watch::Receiver<RTCIceConnectionState>,
+    inbound_rx: mpsc::UnboundedReceiver<WireEnvelope>,
+    dc_open_rx: watch::Receiver<bool>,
+}
+
+impl PeerSessionTransport {
+    pub async fn new(
+        rtc_config: RTCConfiguration,
+        is_initiator: bool,
+    ) -> Result<Self, NetworkError> {
+        let mut media_engine = MediaEngine::default();
+        media_engine
+            .register_default_codecs()
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+
+        let setting_engine = SettingEngine::default();
+        let api = APIBuilder::new()
+            .with_media_engine(media_engine)
+            .with_setting_engine(setting_engine)
+            .build();
+
+        let pc = Arc::new(
+            api.new_peer_connection(rtc_config)
+                .await
+                .map_err(|e| NetworkError::WebRtc(e.to_string()))?,
+        );
+
+        let (cand_tx, cand_rx) = mpsc::unbounded_channel();
+        pc.on_ice_candidate(Box::new(move |cand| {
+            let cand_tx = cand_tx.clone();
+            Box::pin(async move {
+                if let Some(c) = cand {
+                    if let Ok(init) = c.to_json() {
+                        let _ = cand_tx.send(init);
+                    }
+                }
+            })
+        }));
+
+        let (ice_state_tx, ice_state_rx) = watch::channel(RTCIceConnectionState::New);
+        pc.on_ice_connection_state_change(Box::new(move |state| {
+            let _ = ice_state_tx.send(state);
+            Box::pin(async {})
+        }));
+
+        let data_channel: Arc<Mutex<Option<Arc<RTCDataChannel>>>> = Arc::new(Mutex::new(None));
+        let cipher: Arc<Mutex<Option<SessionCipher>>> = Arc::new(Mutex::new(None));
+        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let (dc_open_tx, dc_open_rx) = watch::channel(false);
+
+        if is_initiator {
+            let dc = pc
+                .create_data_channel(CONTROL_CHANNEL_LABEL, None)
+                .await
+                .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+            wire_data_channel(
+                dc.clone(),
+                Arc::clone(&cipher),
+                inbound_tx.clone(),
+                dc_open_tx.clone(),
+            )
+            .await;
+            *data_channel.lock().await = Some(dc);
+        } else {
+            let dc_slot = Arc::clone(&data_channel);
+            let cipher_clone = Arc::clone(&cipher);
+            let inbound_clone = inbound_tx.clone();
+            let open_clone = dc_open_tx.clone();
+            pc.on_data_channel(Box::new(move |dc: Arc<RTCDataChannel>| {
+                let dc_slot = Arc::clone(&dc_slot);
+                let cipher_clone = Arc::clone(&cipher_clone);
+                let inbound_clone = inbound_clone.clone();
+                let open_clone = open_clone.clone();
+                Box::pin(async move {
+                    if dc.label() == CONTROL_CHANNEL_LABEL {
+                        wire_data_channel(dc.clone(), cipher_clone, inbound_clone, open_clone)
+                            .await;
+                        *dc_slot.lock().await = Some(dc);
+                    }
+                })
+            }));
+        }
+
+        Ok(Self {
+            pc,
+            data_channel,
+            cipher,
+            local_candidates_rx: cand_rx,
+            ice_state_rx,
+            inbound_rx,
+            dc_open_rx,
+        })
+    }
+
+    pub async fn create_offer_sdp(
+        &self,
+    ) -> Result<(RTCSessionDescription, [u8; 32]), NetworkError> {
+        let offer = self
+            .pc
+            .create_offer(None)
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+        let fingerprint = extract_sdp_dtls_fingerprint(&offer.sdp)?;
+        self.pc
+            .set_local_description(offer.clone())
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+        Ok((offer, fingerprint))
+    }
+
+    pub async fn accept_offer_and_create_answer(
+        &self,
+        offer: RTCSessionDescription,
+    ) -> Result<(RTCSessionDescription, [u8; 32], [u8; 32]), NetworkError> {
+        let remote_fp = extract_sdp_dtls_fingerprint(&offer.sdp)?;
+        self.pc
+            .set_remote_description(offer)
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+        let answer = self
+            .pc
+            .create_answer(None)
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+        let local_fp = extract_sdp_dtls_fingerprint(&answer.sdp)?;
+        self.pc
+            .set_local_description(answer.clone())
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+        Ok((answer, local_fp, remote_fp))
+    }
+
+    pub async fn set_remote_answer(
+        &self,
+        answer: RTCSessionDescription,
+    ) -> Result<[u8; 32], NetworkError> {
+        let remote_fp = extract_sdp_dtls_fingerprint(&answer.sdp)?;
+        self.pc
+            .set_remote_description(answer)
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+        Ok(remote_fp)
+    }
+
+    pub async fn add_ice_candidate(
+        &self,
+        candidate: RTCIceCandidateInit,
+    ) -> Result<(), NetworkError> {
+        self.pc
+            .add_ice_candidate(candidate)
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))
+    }
+
+    pub async fn next_local_candidate(&mut self) -> Option<RTCIceCandidateInit> {
+        self.local_candidates_rx.recv().await
+    }
+
+    pub async fn wait_for_channel_open(&mut self) -> Result<(), NetworkError> {
+        while !*self.dc_open_rx.borrow() {
+            self.dc_open_rx
+                .changed()
+                .await
+                .map_err(|_| NetworkError::ChannelNotOpen)?;
+        }
+        Ok(())
+    }
+
+    pub async fn install_session_cipher(&self, session_cipher: SessionCipher) {
+        *self.cipher.lock().await = Some(session_cipher);
+    }
+
+    pub async fn send_encrypted(&self, envelope: &WireEnvelope) -> Result<(), NetworkError> {
+        let raw = envelope.encode()?;
+        let (seq, ct) = {
+            let mut guard = self.cipher.lock().await;
+            let cipher = guard.as_mut().ok_or(NetworkError::CipherNotInstalled)?;
+            cipher.seal(&raw)?
+        };
+
+        let mut framed = Vec::with_capacity(8 + ct.len());
+        framed.extend_from_slice(&seq.to_le_bytes());
+        framed.extend_from_slice(&ct);
+
+        let dc = self
+            .data_channel
+            .lock()
+            .await
+            .clone()
+            .ok_or(NetworkError::ChannelNotOpen)?;
+        dc.send(&Bytes::from(framed))
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+        Ok(())
+    }
+
+    pub async fn recv_encrypted(&mut self) -> Option<WireEnvelope> {
+        self.inbound_rx.recv().await
+    }
+
+    pub fn ice_state(&self) -> RTCIceConnectionState {
+        *self.ice_state_rx.borrow()
+    }
+
+    pub async fn selected_transport_route(
+        &self,
+        relay_label: &str,
+    ) -> Option<(openremote_protocol::TransportKind, String, String)> {
+        let ice = self.pc.sctp().transport().ice_transport();
+        let pair = ice.get_selected_candidate_pair().await.ok().flatten()?;
+        let local = pair.local?;
+        let remote = pair.remote?;
+        let kind = classify_candidate_pair(local.typ, remote.typ, relay_label);
+        Some((kind, local.to_string(), remote.to_string()))
+    }
+
+    pub async fn close(&self) -> Result<(), NetworkError> {
+        self.pc
+            .close()
+            .await
+            .map_err(|e| NetworkError::WebRtc(e.to_string()))
+    }
+}
+
+async fn wire_data_channel(
+    dc: Arc<RTCDataChannel>,
+    cipher: Arc<Mutex<Option<SessionCipher>>>,
+    inbound_tx: mpsc::UnboundedSender<WireEnvelope>,
+    dc_open_tx: watch::Sender<bool>,
+) {
+    let open_tx = dc_open_tx.clone();
+    dc.on_open(Box::new(move || {
+        let _ = open_tx.send(true);
+        Box::pin(async {})
+    }))
+    .await;
+
+    dc.on_message(Box::new(move |msg: DataChannelMessage| {
+        let cipher = Arc::clone(&cipher);
+        let inbound_tx = inbound_tx.clone();
+        Box::pin(async move {
+            if msg.data.len() <= 8 {
+                return;
+            }
+            let mut seq_bytes = [0u8; 8];
+            seq_bytes.copy_from_slice(&msg.data[..8]);
+            let seq = u64::from_le_bytes(seq_bytes);
+            let ct = &msg.data[8..];
+
+            let plaintext = {
+                let mut guard = cipher.lock().await;
+                let Some(c) = guard.as_mut() else {
+                    return;
+                };
+                match c.open(seq, ct) {
+                    Ok(pt) => pt,
+                    Err(_) => return,
+                }
+            };
+            if let Ok(env) = WireEnvelope::decode(&plaintext) {
+                let _ = inbound_tx.send(env);
+            }
+        })
+    }))
+    .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use openremote_identity::{IdentityKeypair, RevocationList};
+    use openremote_protocol::{
+        AuthMethod, SessionControl, SessionPermissions, TransportKind, WireMessage,
+    };
+    use openremote_security::{respond_to_client_hello, HandshakeContext};
+
+    use super::*;
+    use crate::config::{build_rtc_configuration, ConnectivityStage, NetworkConfig};
+
+    #[tokio::test]
+    async fn direct_webrtc_p2p_session_with_dtls_bound_e2ee() {
+        let net_cfg = NetworkConfig::default();
+        let rtc_cfg_a =
+            build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
+        let rtc_cfg_b =
+            build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
+
+        let mut initiator = PeerSessionTransport::new(rtc_cfg_a, true).await.unwrap();
+        let mut responder = PeerSessionTransport::new(rtc_cfg_b, false).await.unwrap();
+
+        let client_id = IdentityKeypair::generate();
+        let host_id = IdentityKeypair::generate();
+        let revocations = RevocationList::new();
+        let now = 1_750_000_000_000;
+
+        let (offer, offer_fp) = initiator.create_offer_sdp().await.unwrap();
+        let (ctx, client_hello) = HandshakeContext::initiate(
+            &client_id,
+            Some(host_id.device_id()),
+            offer_fp,
+            SessionPermissions::full_control(),
+            now,
+        );
+
+        let (answer, answer_fp, seen_offer_fp) =
+            responder.accept_offer_and_create_answer(offer).await.unwrap();
+        assert_eq!(seen_offer_fp, offer_fp);
+
+        let accepted = respond_to_client_hello(
+            &host_id,
+            &client_hello,
+            answer_fp,
+            vec![AuthMethod::TemporaryPassword],
+            &revocations,
+            now,
+        )
+        .unwrap();
+
+        let seen_answer_fp = initiator.set_remote_answer(answer).await.unwrap();
+        assert_eq!(seen_answer_fp, answer_fp);
+
+        let completed = ctx
+            .complete_with_server_hello(
+                &accepted.server_hello,
+                &revocations,
+                &client_id.device_id(),
+                now,
+            )
+            .unwrap();
+
+        initiator
+            .install_session_cipher(SessionCipher::new_initiator(&completed.session_keys))
+            .await;
+        responder
+            .install_session_cipher(SessionCipher::new_responder(&accepted.session_keys))
+            .await;
+
+        let pc_init_ref = Arc::clone(&initiator.pc);
+        let pc_resp_ref = Arc::clone(&responder.pc);
+
+        let init_cand_task = tokio::spawn(async move {
+            let mut init = initiator;
+            let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    tokio::select! {
+                        cand = init.next_local_candidate() => {
+                            if let Some(c) = cand {
+                                let _ = pc_resp_ref.add_ice_candidate(c).await;
+                            }
+                        }
+                        res = init.wait_for_channel_open() => {
+                            if res.is_ok() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .await;
+            init
+        });
+        let resp_cand_task = tokio::spawn(async move {
+            let mut resp = responder;
+            let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    tokio::select! {
+                        cand = resp.next_local_candidate() => {
+                            if let Some(c) = cand {
+                                let _ = pc_init_ref.add_ice_candidate(c).await;
+                            }
+                        }
+                        res = resp.wait_for_channel_open() => {
+                            if res.is_ok() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .await;
+            resp
+        });
+
+        let mut init = init_cand_task.await.unwrap();
+        let mut resp = resp_cand_task.await.unwrap();
+
+        let _ = init
+            .send_encrypted(&WireEnvelope::new(
+                1,
+                WireMessage::Control(SessionControl::Heartbeat { timestamp_ms: 42 }),
+            ))
+            .await;
+
+        let received = tokio::time::timeout(Duration::from_secs(5), resp.recv_encrypted())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            received.payload,
+            WireMessage::Control(SessionControl::Heartbeat { timestamp_ms: 42 })
+        );
+
+        if let Some((route, _, _)) = init.selected_transport_route("").await {
+            assert_eq!(route, TransportKind::DirectLan);
+        }
+
+        let _ = init.close().await;
+        let _ = resp.close().await;
+    }
+}
