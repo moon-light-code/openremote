@@ -179,11 +179,19 @@ async fn register_peer(
         .auth
         .verify(DiscoveryAction::Register, &rev, now, MAX_AUTH_SKEW_MS)
     {
-        state.query_limiter.write().await.record_failure(&source_key, now);
+        state
+            .query_limiter
+            .write()
+            .await
+            .record_failure(&source_key, now);
         return Err(err_resp(StatusCode::UNAUTHORIZED, err.to_string()));
     }
     if req.auth.device_id != req.announcement.device_id {
-        state.query_limiter.write().await.record_failure(&source_key, now);
+        state
+            .query_limiter
+            .write()
+            .await
+            .record_failure(&source_key, now);
         return Err(err_resp(
             StatusCode::FORBIDDEN,
             "auth device_id does not match announcement device_id",
@@ -194,15 +202,22 @@ async fn register_peer(
     let ann_clone = req.announcement.clone();
     {
         let mut peers = state.peers.write().await;
-        if let Err(err) =
-            peers.upsert_verified(&source_key, req.announcement, &rev, &blocked, now)
+        if let Err(err) = peers.upsert_verified(&source_key, req.announcement, &rev, &blocked, now)
         {
-            state.query_limiter.write().await.record_failure(&source_key, now);
+            state
+                .query_limiter
+                .write()
+                .await
+                .record_failure(&source_key, now);
             return Err(err_resp(StatusCode::BAD_REQUEST, err.to_string()));
         }
     }
     drop(rev);
-    state.query_limiter.write().await.record_success(&source_key);
+    state
+        .query_limiter
+        .write()
+        .await
+        .record_success(&source_key);
 
     persist_snapshot(&state, now).await;
     if let Some(pg) = &state.pg_client {
@@ -241,7 +256,11 @@ async fn unregister_peer(
     let source_key = addr.ip().to_string();
     let rev = state.revocations.read().await;
     if let Err(err) = auth.verify(DiscoveryAction::Unregister, &rev, now, MAX_AUTH_SKEW_MS) {
-        state.query_limiter.write().await.record_failure(&source_key, now);
+        state
+            .query_limiter
+            .write()
+            .await
+            .record_failure(&source_key, now);
         return Err(err_resp(StatusCode::UNAUTHORIZED, err.to_string()));
     }
     drop(rev);
@@ -267,7 +286,14 @@ async fn lookup_device(
     check_bearer(&state, &headers)?;
     let now = now_ms();
     let source_key = addr.ip().to_string();
-    verify_header_auth(&state, &headers, DiscoveryAction::LookupDevice, &source_key, now).await?;
+    verify_header_auth(
+        &state,
+        &headers,
+        DiscoveryAction::LookupDevice,
+        &source_key,
+        now,
+    )
+    .await?;
 
     let target = DeviceId::from_canonical_string(&device_id_str)
         .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
@@ -288,7 +314,14 @@ async fn lookup_numeric(
     check_bearer(&state, &headers)?;
     let now = now_ms();
     let source_key = addr.ip().to_string();
-    verify_header_auth(&state, &headers, DiscoveryAction::LookupNumeric, &source_key, now).await?;
+    verify_header_auth(
+        &state,
+        &headers,
+        DiscoveryAction::LookupNumeric,
+        &source_key,
+        now,
+    )
+    .await?;
 
     let nid = NumericConnectionId::parse(&numeric_str)
         .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
@@ -321,11 +354,15 @@ async fn verify_header_auth(
         .get("x-openremote-auth")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| err_resp(StatusCode::UNAUTHORIZED, "missing x-openremote-auth header"))?;
-    let proof: DiscoveryAuthProof = serde_json::from_str(raw)
-        .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let proof: DiscoveryAuthProof =
+        serde_json::from_str(raw).map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
     let rev = state.revocations.read().await;
     if let Err(err) = proof.verify(action, &rev, now, MAX_AUTH_SKEW_MS) {
-        state.query_limiter.write().await.record_failure(source_key, now);
+        state
+            .query_limiter
+            .write()
+            .await
+            .record_failure(source_key, now);
         return Err(err_resp(StatusCode::UNAUTHORIZED, err.to_string()));
     }
     state.query_limiter.write().await.record_success(source_key);
