@@ -1,0 +1,114 @@
+# OpenRemote Self-Hostable Infrastructure Stack
+# Operators can run all services or select individual services via Docker Compose profiles:
+#   docker compose --profile discovery --profile signaling up -d
+#   docker compose --profile all up -d
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres", "all"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-openremote}
+      POSTGRES_USER: ${POSTGRES_USER:-openremote}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openremote}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  discovery:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.rust-service
+      args:
+        SERVICE_BIN: openremote-discovery-server
+    profiles: ["discovery", "all"]
+    restart: unless-stopped
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      OPENREMOTE_DISCOVERY_BIND: 0.0.0.0:21115
+      OPENREMOTE_COMMUNITY_TOKEN: ${OPENREMOTE_COMMUNITY_TOKEN:-}
+      OPENREMOTE_DISCOVERY_STATE_FILE: /data/discovery-state.json
+      OPENREMOTE_DATABASE_URL: ${OPENREMOTE_DATABASE_URL:-}
+    ports:
+      - "${DISCOVERY_PORT:-21115}:21115"
+    volumes:
+      - discovery_data:/data
+
+  signaling:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.rust-service
+      args:
+        SERVICE_BIN: openremote-signaling-server
+    profiles: ["signaling", "all"]
+    restart: unless-stopped
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      OPENREMOTE_SIGNALING_BIND: 0.0.0.0:21117
+      OPENREMOTE_COMMUNITY_TOKEN: ${OPENREMOTE_COMMUNITY_TOKEN:-}
+      OPENREMOTE_TURN_URLS: ${OPENREMOTE_TURN_URLS:-}
+      OPENREMOTE_TURN_SECRET: ${TURN_SHARED_SECRET:-}
+    ports:
+      - "${SIGNALING_PORT:-21117}:21117"
+
+  bootstrap:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.rust-service
+      args:
+        SERVICE_BIN: openremote-bootstrap-node
+    profiles: ["bootstrap", "all"]
+    restart: unless-stopped
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      OPENREMOTE_BOOTSTRAP_LISTEN: /ip4/0.0.0.0/tcp/21116
+      OPENREMOTE_BOOTSTRAP_KEY_FILE: /data/bootstrap-identity.sealed.json
+      OPENREMOTE_BOOTSTRAP_PASSPHRASE: ${BOOTSTRAP_KEY_PASSPHRASE:-}
+      OPENREMOTE_BOOTSTRAP_PEERS: ${BOOTSTRAP_SEED_PEERS:-}
+    ports:
+      - "${BOOTSTRAP_PORT:-21116}:21116"
+    volumes:
+      - bootstrap_data:/data
+
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    profiles: ["coturn", "all"]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TURN_REALM: ${TURN_REALM:?Set TURN_REALM in .env}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?Set TURN_SHARED_SECRET in .env}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49152}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49352}
+    volumes:
+      - ../coturn/turnserver.conf.template:/etc/openremote/turnserver.conf.template:ro
+      - ../coturn/entrypoint.sh:/etc/openremote/entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "/etc/openremote/entrypoint.sh"]
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls", "all"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DISCOVERY_DOMAIN: ${DISCOVERY_DOMAIN:?Set DISCOVERY_DOMAIN in .env}
+      SIGNALING_DOMAIN: ${SIGNALING_DOMAIN:?Set SIGNALING_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  postgres_data:
+  discovery_data:
+  bootstrap_data:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,8 @@
+# Replace these hostnames with your own DNS records pointing to this server.
+{$DISCOVERY_DOMAIN} {
+    reverse_proxy discovery:21115
+}
+
+{$SIGNALING_DOMAIN} {
+    reverse_proxy signaling:21117
+}
