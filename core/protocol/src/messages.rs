@@ -343,6 +343,9 @@ mod tests {
     #[test]
     fn oversize_decode_is_rejected() {
         let huge = vec![0u8; MAX_WIRE_MESSAGE_BYTES + 1];
-        assert!(matches!(WireEnvelope::decode(&huge), Err(ProtocolError::PayloadTooLarge(_))));
+        assert!(matches!(
+            WireEnvelope::decode(&huge),
+            Err(ProtocolError::PayloadTooLarge(_))
+        ));
     }
 }
