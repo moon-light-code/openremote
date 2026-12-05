@@ -1,0 +1,26 @@
+[package]
+name = "openremote-signaling-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum.workspace = true
+base64.workspace = true
+futures.workspace = true
+hmac.workspace = true
+openremote-identity.workspace = true
+openremote-protocol.workspace = true
+openremote-security.workspace = true
+rand_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite.workspace = true
