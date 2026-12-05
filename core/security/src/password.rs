@@ -137,7 +137,7 @@ impl AccessTokenRecord {
     }
 }
 
-fn compute_token_digest(salt: &[u8; 16], token: &[u8; 32]) -> [u8; 32] {
+fn compute_token_digest(salt: &[u8; 16], token: &[u8]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"openremote-access-token-v1");
     hasher.update(salt);
