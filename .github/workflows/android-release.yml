@@ -1,0 +1,94 @@
+name: Android Build & APK/AAB Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Build Android Native Core, APK & AAB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Android app exists
+        id: check_app
+        shell: bash
+        run: |
+          if [ -f "apps/android/gradlew" ] || [ -f "apps/android/build.gradle.kts" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Java 17
+        if: steps.check_app.outputs.present == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK & NDK
+        if: steps.check_app.outputs.present == 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & Build Tools
+        if: steps.check_app.outputs.present == 'true'
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Setup Rust with Android targets
+        if: steps.check_app.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        if: steps.check_app.outputs.present == 'true'
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Rust UniFFI shared libraries
+        if: steps.check_app.outputs.present == 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+        run: ./scripts/build-android-rust.sh
+
+      - name: Configure optional release signing from secrets
+        if: steps.check_app.outputs.present == 'true' && env.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/android/release.keystore
+          cat <<EOF > apps/android/keystore.properties
+          storeFile=release.keystore
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+
+      - name: Build Debug APK, Release APK, and Release AAB
+        if: steps.check_app.outputs.present == 'true'
+        working-directory: apps/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug assembleRelease bundleRelease --no-daemon
+
+      - name: Cleanup transient signing files
+        if: always() && steps.check_app.outputs.present == 'true'
+        run: rm -f apps/android/release.keystore apps/android/keystore.properties
+
+      - name: Upload Android Artifacts
+        if: steps.check_app.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openremote-android-artifacts
+          path: |
+            apps/android/app/build/outputs/apk/debug/*.apk
+            apps/android/app/build/outputs/apk/release/*.apk
+            apps/android/app/build/outputs/bundle/release/*.aab
