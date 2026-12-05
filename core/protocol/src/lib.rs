@@ -6,8 +6,8 @@ pub mod permissions;
 
 pub use messages::{
     AuthCredential, AuthMethod, AuthResult, ClipboardMessage, CodecKind, DiagnosticsMessage,
-    FileTransferMessage, GlobalAction, HandshakeMessage, InputEvent, KeyModifiers,
-    MAX_WIRE_MESSAGE_BYTES, MediaControl, MediaFrame, MouseButton, PROTOCOL_VERSION, ProtocolError,
-    SessionControl, TouchAction, TransportKind, WireEnvelope, WireMessage,
+    FileTransferMessage, GlobalAction, HandshakeMessage, InputEvent, KeyModifiers, MediaControl,
+    MediaFrame, MouseButton, ProtocolError, SessionControl, TouchAction, TransportKind,
+    WireEnvelope, WireMessage, MAX_WIRE_MESSAGE_BYTES, PROTOCOL_VERSION,
 };
 pub use permissions::SessionPermissions;
