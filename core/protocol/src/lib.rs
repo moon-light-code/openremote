@@ -3,6 +3,7 @@
 
 pub mod messages;
 pub mod permissions;
+pub mod signaling;
 
 pub use messages::{
     AuthCredential, AuthMethod, AuthResult, ClipboardMessage, CodecKind, DiagnosticsMessage,
@@ -11,3 +12,7 @@ pub use messages::{
     WireEnvelope, WireMessage, MAX_WIRE_MESSAGE_BYTES, PROTOCOL_VERSION,
 };
 pub use permissions::SessionPermissions;
+pub use signaling::{
+    sign_signaling_challenge, verify_signaling_auth, SignalingClientMsg, SignalingPayload,
+    SignalingServerMsg,
+};
