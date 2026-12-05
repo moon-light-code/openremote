@@ -12,8 +12,8 @@ pub use keys::{DeviceId, IdentityKeypair, PublicIdentity};
 #[cfg(windows)]
 pub use keystore::WindowsDpapiKeyStore;
 pub use keystore::{
-    ExternalHardwareSealer, ExternalSealerKeyStore, KeyStore, PassphraseKeyStore,
-    SealedSeedEnvelope, SealingBackend, load_sealed_envelope, save_sealed_envelope,
+    load_sealed_envelope, save_sealed_envelope, ExternalHardwareSealer, ExternalSealerKeyStore,
+    KeyStore, PassphraseKeyStore, SealedSeedEnvelope, SealingBackend,
 };
 pub use numeric_id::NumericConnectionId;
 pub use revocation::{RevocationList, RevocationReason, RevocationRecord, SignedKeyRotation};
