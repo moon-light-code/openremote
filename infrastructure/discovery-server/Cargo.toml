@@ -1,0 +1,18 @@
+[package]
+name = "openremote-discovery-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum.workspace = true
+openremote-discovery.workspace = true
+openremote-identity.workspace = true
+openremote-security.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
