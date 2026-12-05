@@ -5,9 +5,8 @@ use futures::StreamExt;
 use libp2p::kad::store::MemoryStore;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
 use libp2p::{identify, kad, noise, rendezvous, tcp, yamux, Multiaddr, StreamProtocol};
-use openremote_discovery::{
-    keypair_to_libp2p, OPENREMOTE_IDENTIFY_PROTOCOL, OPENREMOTE_KAD_PROTOCOL,
-};
+use openremote_discovery::dht::{OPENREMOTE_IDENTIFY_PROTOCOL, OPENREMOTE_KAD_PROTOCOL};
+use openremote_discovery::keypair_to_libp2p;
 use openremote_identity::{
     load_sealed_envelope, save_sealed_envelope, IdentityKeypair, KeyStore, PassphraseKeyStore,
 };
