@@ -150,7 +150,7 @@ pub fn resolved_service_to_peer(
     let resolved_addrs = resolved
         .addresses
         .iter()
-        .map(|scoped| SocketAddr::new(scoped.to_ip_addr(), port))
+        .map(|ip| SocketAddr::new(*ip, port))
         .collect();
 
     Ok(DiscoveredLanPeer {

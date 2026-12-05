@@ -101,8 +101,9 @@ impl DhtDiscoveryNode {
                     OPENREMOTE_IDENTIFY_PROTOCOL.to_string(),
                     key.public(),
                 ));
-                Ok::<_, DiscoveryError>(DhtBehaviour { kademlia, identify })
-            })?
+                DhtBehaviour { kademlia, identify }
+            })
+            .unwrap_or_else(|e| match e {})
             .build();
 
         for addr_str in &config.listen_addrs {
