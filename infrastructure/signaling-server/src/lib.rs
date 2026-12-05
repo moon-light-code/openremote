@@ -216,11 +216,15 @@ async fn turn_credentials_handler(
         .get("x-openremote-auth")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| err_resp(StatusCode::UNAUTHORIZED, "missing x-openremote-auth"))?;
-    let auth: TurnAuthHeader = serde_json::from_str(raw)
-        .map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let auth: TurnAuthHeader =
+        serde_json::from_str(raw).map_err(|e| err_resp(StatusCode::BAD_REQUEST, e.to_string()))?;
     let rev = state.revocations.read().await;
     if let Err(err) = auth.verify(&rev, now) {
-        state.rate_limiter.write().await.record_failure(&source_key, now);
+        state
+            .rate_limiter
+            .write()
+            .await
+            .record_failure(&source_key, now);
         return Err(err_resp(StatusCode::UNAUTHORIZED, err));
     }
     state.rate_limiter.write().await.record_success(&source_key);
@@ -454,10 +458,7 @@ async fn send_ws_msg(
     msg: &SignalingServerMsg,
 ) -> Result<(), ()> {
     let json = serde_json::to_string(msg).map_err(|_| ())?;
-    ws_tx
-        .send(Message::Text(json.into()))
-        .await
-        .map_err(|_| ())
+    ws_tx.send(Message::Text(json.into())).await.map_err(|_| ())
 }
 
 fn check_bearer(state: &SignalingAppState, headers: &HeaderMap) -> bool {
