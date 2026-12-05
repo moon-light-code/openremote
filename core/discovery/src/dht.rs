@@ -1,6 +1,8 @@
 use libp2p::kad::store::MemoryStore;
 use libp2p::swarm::NetworkBehaviour;
-use libp2p::{identify, identity, kad, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
+use libp2p::{
+    identify, identity, kad, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
+};
 use openremote_identity::{DeviceId, IdentityKeypair, NumericConnectionId, RevocationList};
 
 use crate::error::DiscoveryError;

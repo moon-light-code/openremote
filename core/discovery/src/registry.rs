@@ -315,10 +315,7 @@ mod tests {
             store.presence_status(&kp.device_id(), now + 10_000),
             PresenceStatus::Online
         );
-        assert_eq!(
-            store.lookup_numeric(kp.numeric_id(), now + 10_000).len(),
-            1
-        );
+        assert_eq!(store.lookup_numeric(kp.numeric_id(), now + 10_000).len(), 1);
 
         assert_eq!(
             store.presence_status(&kp.device_id(), now + 30_000),

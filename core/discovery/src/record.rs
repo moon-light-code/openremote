@@ -219,7 +219,9 @@ impl DiscoveryAuthProof {
         max_skew_ms: u64,
     ) -> Result<PublicIdentity, DiscoveryError> {
         if self.action != expected_action {
-            return Err(DiscoveryError::InvalidConfig("discovery action mismatch".into()));
+            return Err(DiscoveryError::InvalidConfig(
+                "discovery action mismatch".into(),
+            ));
         }
         if revocations.is_revoked(&self.device_id) {
             return Err(openremote_identity::IdentityError::RevokedIdentity.into());
@@ -360,7 +362,12 @@ mod tests {
             .verify(DiscoveryAction::Register, &revocations, now + 500, 30_000)
             .is_ok());
         assert!(proof
-            .verify(DiscoveryAction::LookupDevice, &revocations, now + 500, 30_000)
+            .verify(
+                DiscoveryAction::LookupDevice,
+                &revocations,
+                now + 500,
+                30_000
+            )
             .is_err());
     }
 }

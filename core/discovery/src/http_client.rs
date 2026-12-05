@@ -174,9 +174,7 @@ impl SelfHostedDiscoveryClient {
         let verified = payload
             .peers
             .into_iter()
-            .filter(|ann| {
-                ann.numeric_id == numeric_id && ann.verify(revocations, now_ms).is_ok()
-            })
+            .filter(|ann| ann.numeric_id == numeric_id && ann.verify(revocations, now_ms).is_ok())
             .collect();
         Ok(verified)
     }
