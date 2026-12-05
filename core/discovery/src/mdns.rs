@@ -141,14 +141,14 @@ pub fn resolved_service_to_peer(
     for key in [
         "dev", "pk", "ep", "nid", "name", "plat", "addrs", "sig_url", "p2p", "iat", "exp", "sig",
     ] {
-        if let Some(val) = resolved.get_property_val_str(key) {
+        if let Some(val) = resolved.txt_properties.get_property_val_str(key) {
             txt.insert(key.to_string(), val.to_string());
         }
     }
     let announcement = parse_verified_txt(&txt, revocations, now_ms)?;
-    let port = resolved.get_port();
+    let port = resolved.port;
     let resolved_addrs = resolved
-        .get_addresses()
+        .addresses
         .iter()
         .map(|scoped| SocketAddr::new(scoped.to_ip_addr(), port))
         .collect();
@@ -156,7 +156,7 @@ pub fn resolved_service_to_peer(
     Ok(DiscoveredLanPeer {
         announcement,
         resolved_addrs,
-        fullname: resolved.get_fullname().to_string(),
+        fullname: resolved.fullname.clone(),
     })
 }
 
