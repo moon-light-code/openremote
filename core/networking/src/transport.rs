@@ -85,8 +85,7 @@ impl PeerSessionTransport {
                 Arc::clone(&cipher),
                 inbound_tx.clone(),
                 dc_open_tx.clone(),
-            )
-            .await;
+            );
             *data_channel.lock().await = Some(dc);
         } else {
             let dc_slot = Arc::clone(&data_channel);
@@ -100,8 +99,7 @@ impl PeerSessionTransport {
                 let open_clone = open_clone.clone();
                 Box::pin(async move {
                     if dc.label() == CONTROL_CHANNEL_LABEL {
-                        wire_data_channel(dc.clone(), cipher_clone, inbound_clone, open_clone)
-                            .await;
+                        wire_data_channel(dc.clone(), cipher_clone, inbound_clone, open_clone);
                         *dc_slot.lock().await = Some(dc);
                     }
                 })
@@ -225,6 +223,10 @@ impl PeerSessionTransport {
         self.inbound_rx.recv().await
     }
 
+    pub fn dc_open_watcher(&self) -> watch::Receiver<bool> {
+        self.dc_open_rx.clone()
+    }
+
     pub fn ice_state(&self) -> RTCIceConnectionState {
         *self.ice_state_rx.borrow()
     }
@@ -234,7 +236,7 @@ impl PeerSessionTransport {
         relay_label: &str,
     ) -> Option<(openremote_protocol::TransportKind, String, String)> {
         let ice = self.pc.sctp().transport().ice_transport();
-        let pair = ice.get_selected_candidate_pair().await.ok().flatten()?;
+        let pair = ice.get_selected_candidate_pair().await?;
         let local = pair.local?;
         let remote = pair.remote?;
         let kind = classify_candidate_pair(local.typ, remote.typ, relay_label);
@@ -249,7 +251,7 @@ impl PeerSessionTransport {
     }
 }
 
-async fn wire_data_channel(
+fn wire_data_channel(
     dc: Arc<RTCDataChannel>,
     cipher: Arc<Mutex<Option<SessionCipher>>>,
     inbound_tx: mpsc::UnboundedSender<WireEnvelope>,
@@ -259,8 +261,7 @@ async fn wire_data_channel(
     dc.on_open(Box::new(move || {
         let _ = open_tx.send(true);
         Box::pin(async {})
-    }))
-    .await;
+    }));
 
     dc.on_message(Box::new(move |msg: DataChannelMessage| {
         let cipher = Arc::clone(&cipher);
@@ -288,8 +289,7 @@ async fn wire_data_channel(
                 let _ = inbound_tx.send(env);
             }
         })
-    }))
-    .await;
+    }));
 }
 
 #[cfg(test)]
@@ -311,8 +311,8 @@ mod tests {
         let rtc_cfg_a = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
         let rtc_cfg_b = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
 
-        let mut initiator = PeerSessionTransport::new(rtc_cfg_a, true).await.unwrap();
-        let mut responder = PeerSessionTransport::new(rtc_cfg_b, false).await.unwrap();
+        let initiator = PeerSessionTransport::new(rtc_cfg_a, true).await.unwrap();
+        let responder = PeerSessionTransport::new(rtc_cfg_b, false).await.unwrap();
 
         let client_id = IdentityKeypair::generate();
         let host_id = IdentityKeypair::generate();
@@ -368,16 +368,17 @@ mod tests {
 
         let init_cand_task = tokio::spawn(async move {
             let mut init = initiator;
+            let mut open_rx = init.dc_open_watcher();
             let _ = tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
+                while !*open_rx.borrow() {
                     tokio::select! {
                         cand = init.next_local_candidate() => {
                             if let Some(c) = cand {
                                 let _ = pc_resp_ref.add_ice_candidate(c).await;
                             }
                         }
-                        res = init.wait_for_channel_open() => {
-                            if res.is_ok() {
+                        res = open_rx.changed() => {
+                            if res.is_err() {
                                 break;
                             }
                         }
@@ -389,16 +390,17 @@ mod tests {
         });
         let resp_cand_task = tokio::spawn(async move {
             let mut resp = responder;
+            let mut open_rx = resp.dc_open_watcher();
             let _ = tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
+                while !*open_rx.borrow() {
                     tokio::select! {
                         cand = resp.next_local_candidate() => {
                             if let Some(c) = cand {
                                 let _ = pc_init_ref.add_ice_candidate(c).await;
                             }
                         }
-                        res = resp.wait_for_channel_open() => {
-                            if res.is_ok() {
+                        res = open_rx.changed() => {
+                            if res.is_err() {
                                 break;
                             }
                         }
@@ -409,7 +411,7 @@ mod tests {
             resp
         });
 
-        let mut init = init_cand_task.await.unwrap();
+        let init = init_cand_task.await.unwrap();
         let mut resp = resp_cand_task.await.unwrap();
 
         let _ = init
