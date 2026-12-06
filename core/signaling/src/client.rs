@@ -123,7 +123,9 @@ impl SignalingClient {
             serde_json::from_str(challenge_text.as_str())
                 .map_err(|e| SignalingError::Serialization(e.to_string()))?
         else {
-            return Err(SignalingError::AuthFailed("expected challenge frame".into()));
+            return Err(SignalingError::AuthFailed(
+                "expected challenge frame".into(),
+            ));
         };
 
         let auth_msg = sign_signaling_challenge(identity, nonce, now_ms());
@@ -252,8 +254,8 @@ pub async fn fetch_turn_credentials(
     community_access_token: Option<&str>,
     identity: &IdentityKeypair,
 ) -> Result<TurnCredentials, SignalingError> {
-    let base = Url::parse(http_base_url.trim())
-        .map_err(|e| SignalingError::InvalidUrl(e.to_string()))?;
+    let base =
+        Url::parse(http_base_url.trim()).map_err(|e| SignalingError::InvalidUrl(e.to_string()))?;
     let endpoint = base
         .join("v1/turn-credentials")
         .map_err(|e| SignalingError::InvalidUrl(e.to_string()))?;
@@ -276,8 +278,8 @@ pub async fn fetch_turn_credentials(
         timestamp_ms: now,
         signature: identity.sign(&transcript),
     };
-    let auth_json = serde_json::to_string(&auth)
-        .map_err(|e| SignalingError::Serialization(e.to_string()))?;
+    let auth_json =
+        serde_json::to_string(&auth).map_err(|e| SignalingError::Serialization(e.to_string()))?;
 
     let http = reqwest::Client::new();
     let mut req = http.get(endpoint).header("x-openremote-auth", auth_json);
