@@ -3,6 +3,4 @@
 
 pub mod quality;
 
-pub use quality::{
-    AdaptiveQualityController, AudioStreamConfig, QualityPreset, VideoStreamConfig,
-};
+pub use quality::{AdaptiveQualityController, AudioStreamConfig, QualityPreset, VideoStreamConfig};
