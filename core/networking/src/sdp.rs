@@ -47,6 +47,24 @@ pub fn classify_candidate_pair(
     }
 }
 
+/// Classifies the selected `RTCIceCandidatePair` from its debug/display representation.
+pub fn classify_candidate_pair_debug(pair_debug: &str, relay_label: &str) -> TransportKind {
+    if pair_debug.contains("typ: Relay") {
+        let label = if relay_label.trim().is_empty() {
+            "User-configured TURN relay".to_string()
+        } else {
+            relay_label.to_string()
+        };
+        TransportKind::Relayed { relay_label: label }
+    } else if pair_debug.contains("typ: Srflx") || pair_debug.contains("typ: Prflx") {
+        TransportKind::DirectP2p
+    } else if pair_debug.contains("typ: Host") {
+        TransportKind::DirectLan
+    } else {
+        TransportKind::DirectP2p
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

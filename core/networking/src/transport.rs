@@ -16,7 +16,7 @@ use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use webrtc::peer_connection::RTCPeerConnection;
 
 use crate::error::NetworkError;
-use crate::sdp::{classify_candidate_pair, extract_sdp_dtls_fingerprint};
+use crate::sdp::{classify_candidate_pair_debug, extract_sdp_dtls_fingerprint};
 
 const CONTROL_CHANNEL_LABEL: &str = "openremote-ctrl";
 
@@ -237,10 +237,9 @@ impl PeerSessionTransport {
     ) -> Option<(openremote_protocol::TransportKind, String, String)> {
         let ice = self.pc.sctp().transport().ice_transport();
         let pair = ice.get_selected_candidate_pair().await?;
-        let local = pair.local?;
-        let remote = pair.remote?;
-        let kind = classify_candidate_pair(local.typ, remote.typ, relay_label);
-        Some((kind, local.to_string(), remote.to_string()))
+        let pair_debug = format!("{pair:?}");
+        let kind = classify_candidate_pair_debug(&pair_debug, relay_label);
+        Some((kind, pair_debug, String::new()))
     }
 
     pub async fn close(&self) -> Result<(), NetworkError> {
