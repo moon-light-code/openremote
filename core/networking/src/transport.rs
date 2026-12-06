@@ -308,10 +308,8 @@ mod tests {
     #[tokio::test]
     async fn direct_webrtc_p2p_session_with_dtls_bound_e2ee() {
         let net_cfg = NetworkConfig::default();
-        let rtc_cfg_a =
-            build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
-        let rtc_cfg_b =
-            build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
+        let rtc_cfg_a = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
+        let rtc_cfg_b = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
 
         let mut initiator = PeerSessionTransport::new(rtc_cfg_a, true).await.unwrap();
         let mut responder = PeerSessionTransport::new(rtc_cfg_b, false).await.unwrap();
@@ -330,8 +328,10 @@ mod tests {
             now,
         );
 
-        let (answer, answer_fp, seen_offer_fp) =
-            responder.accept_offer_and_create_answer(offer).await.unwrap();
+        let (answer, answer_fp, seen_offer_fp) = responder
+            .accept_offer_and_create_answer(offer)
+            .await
+            .unwrap();
         assert_eq!(seen_offer_fp, offer_fp);
 
         let accepted = respond_to_client_hello(

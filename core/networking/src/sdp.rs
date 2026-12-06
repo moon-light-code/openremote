@@ -40,8 +40,7 @@ pub fn classify_candidate_pair(
             relay_label.to_string()
         };
         TransportKind::Relayed { relay_label: label }
-    } else if local_type == RTCIceCandidateType::Host && remote_type == RTCIceCandidateType::Host
-    {
+    } else if local_type == RTCIceCandidateType::Host && remote_type == RTCIceCandidateType::Host {
         TransportKind::DirectLan
     } else {
         TransportKind::DirectP2p
