@@ -13,6 +13,7 @@ use openremote_discovery::{
 };
 use openremote_identity::{
     DeviceId, IdentityKeypair, NumericConnectionId, PublicIdentity, RevocationList,
+    RevocationReason,
 };
 use openremote_media::{
     AdaptiveQualityController, ImaAdpcmDecoder, QualityPreset, RgbaDeltaCodec, VideoStreamConfig,
@@ -360,15 +361,18 @@ impl AppRuntime {
     pub async fn rotate_identity(&self) -> Result<DashboardSnapshot, String> {
         let mut g = self.inner.write().await;
         let now = now_ms();
-        let (_rot, next_kp) = g.identity.rotate(now);
-        let old_id = g.identity.device_id();
-        g.revocations.revoke(old_id);
+        let (next_kp, _rot) = g
+            .identity
+            .rotate(now)
+            .map_err(|e| format!("rotate identity failed: {e}"))?;
+        let rev_rec = g.identity.create_revocation(RevocationReason::Rotated, now);
+        let _ = g.revocations.verify_and_insert(rev_rec);
         g.identity = next_kp;
 
         #[cfg(windows)]
         {
             use openremote_identity::{save_sealed_envelope, KeyStore, WindowsDpapiKeyStore};
-            let dpapi = WindowsDpapiKeyStore::new("openremote-desktop-identity");
+            let dpapi = WindowsDpapiKeyStore::new();
             let env = dpapi
                 .seal_seed(&g.identity.seed_bytes())
                 .map_err(|e| format!("DPAPI seal failed: {e}"))?;
@@ -424,8 +428,9 @@ impl AppRuntime {
         g.temp_password.invalidate();
         g.temp_password_plaintext = None;
         g.temp_password_expires_ms = None;
-        if let (Some(svc), Some(fullname)) = (g.mdns_service.as_ref(), g.mdns_fullname.take()) {
-            let _ = svc.unadvertise(&fullname);
+        let fullname = g.mdns_fullname.take();
+        if let (Some(svc), Some(full)) = (g.mdns_service.as_ref(), fullname) {
+            let _ = svc.unadvertise(&full);
         }
         let snap = build_snapshot(&g);
         emit_snapshot(&g, &snap);
@@ -443,11 +448,8 @@ impl AppRuntime {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
         {
-            set_unattended_password(
-                &mut new_settings,
-                new_settings.unattended_access_enabled,
-                Some(pw),
-            )?;
+            let unattended = new_settings.unattended_access_enabled;
+            set_unattended_password(&mut new_settings, unattended, Some(pw))?;
         } else if new_settings.unattended_access_enabled {
             set_unattended_password(&mut new_settings, true, None)?;
         }
@@ -865,7 +867,7 @@ impl AppRuntime {
             (
                 Arc::clone(&sess.transport),
                 sess.next_seq(),
-                sess.guard.permissions.clipboard,
+                sess.guard.permissions.clipboard_sync,
             )
         };
         if !allowed {
@@ -942,8 +944,11 @@ impl AppRuntime {
 
     pub async fn trust_active_peer(&self, nickname: String) -> Result<DashboardSnapshot, String> {
         let mut g = self.inner.write().await;
-        if let Some(sess) = g.active_session.as_ref() {
-            let dev_id = sess.peer_device_id;
+        let active = g
+            .active_session
+            .as_ref()
+            .map(|s| (s.peer_device_id, s.peer_name.clone()));
+        if let Some((dev_id, peer_name)) = active {
             if let Some(peer) = g.nearby_peers.get(&dev_id).cloned() {
                 let pub_id =
                     PublicIdentity::new(peer.announcement.public_key, peer.announcement.epoch)
@@ -951,7 +956,7 @@ impl AppRuntime {
                 let _ = g.device_store.trust_device(TrustedDevice {
                     identity: pub_id,
                     nickname: if nickname.trim().is_empty() {
-                        sess.peer_name.clone()
+                        peer_name
                     } else {
                         nickname
                     },
@@ -1652,7 +1657,7 @@ impl AppRuntime {
         let q_ctrl_rx = Arc::clone(&quality_ctrl);
 
         tokio::spawn(async move {
-            let _ = t_rx.wait_for_channel_open().await;
+            wait_dc_open(&t_rx).await;
             if let Some(sess) = rt.inner.write().await.active_session.as_mut() {
                 sess.state = "Connected".into();
                 if let Some((kind, _, _)) = t_rx.selected_transport_route("").await {
@@ -1796,7 +1801,7 @@ impl AppRuntime {
                             .await
                             .active_session
                             .as_ref()
-                            .is_some_and(|s| s.guard.permissions.audio);
+                            .is_some_and(|s| s.guard.permissions.audio_stream);
                         if allowed {
                             let _ = t_aud
                                 .send_encrypted(&WireEnvelope::new(
@@ -1953,7 +1958,7 @@ impl AppRuntime {
     ) {
         let rt = Arc::clone(self);
         tokio::spawn(async move {
-            let _ = transport.wait_for_channel_open().await;
+            wait_dc_open(&transport).await;
             if let Some(sess) = rt.inner.write().await.active_session.as_mut() {
                 sess.state = "Connected".into();
                 if let Some((kind, _, _)) = transport.selected_transport_route("").await {
@@ -2265,6 +2270,15 @@ fn local_ipv4_addrs(port: u16) -> Vec<String> {
         out.push(format!("127.0.0.1:{port}"));
     }
     out
+}
+
+async fn wait_dc_open(transport: &PeerSessionTransport) {
+    let mut rx = transport.dc_open_watcher();
+    while !*rx.borrow() {
+        if rx.changed().await.is_err() {
+            break;
+        }
+    }
 }
 
 fn clone_identity(id: &IdentityKeypair) -> IdentityKeypair {

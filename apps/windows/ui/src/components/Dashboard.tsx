@@ -27,11 +27,10 @@ export function Dashboard({
   const [showCanonical, setShowCanonical] = useState(false);
   const [reqPerms, setReqPerms] = useState<SessionPermissions>({
     view_screen: true,
-    mouse: true,
-    keyboard: true,
-    clipboard: false,
+    remote_input: true,
     file_transfer: false,
-    audio: true,
+    clipboard_sync: false,
+    audio_stream: true,
   });
 
   const copyText = async (value: string, markFn: (b: boolean) => void) => {
@@ -197,19 +196,15 @@ export function Dashboard({
                 Screen
               </label>
               <label className="check-item">
-                <input type="checkbox" checked={reqPerms.mouse} onChange={() => togglePerm("mouse")} />
-                Mouse
+                <input type="checkbox" checked={reqPerms.remote_input} onChange={() => togglePerm("remote_input")} />
+                Mouse & Keyboard Input
               </label>
               <label className="check-item">
-                <input type="checkbox" checked={reqPerms.keyboard} onChange={() => togglePerm("keyboard")} />
-                Keyboard
-              </label>
-              <label className="check-item">
-                <input type="checkbox" checked={reqPerms.audio} onChange={() => togglePerm("audio")} />
+                <input type="checkbox" checked={reqPerms.audio_stream} onChange={() => togglePerm("audio_stream")} />
                 Audio
               </label>
               <label className="check-item">
-                <input type="checkbox" checked={reqPerms.clipboard} onChange={() => togglePerm("clipboard")} />
+                <input type="checkbox" checked={reqPerms.clipboard_sync} onChange={() => togglePerm("clipboard_sync")} />
                 Clipboard
               </label>
               <label className="check-item">

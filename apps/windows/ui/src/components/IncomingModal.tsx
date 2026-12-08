@@ -51,11 +51,10 @@ export function IncomingModal({ incoming, onRespond }: Props) {
               onClick={() =>
                 setPerms({
                   view_screen: true,
-                  mouse: false,
-                  keyboard: false,
-                  clipboard: false,
+                  remote_input: false,
                   file_transfer: false,
-                  audio: false,
+                  clipboard_sync: false,
+                  audio_stream: false,
                 })
               }
             >
@@ -68,15 +67,11 @@ export function IncomingModal({ incoming, onRespond }: Props) {
               Screen View
             </label>
             <label className="check-item">
-              <input type="checkbox" checked={perms.mouse} onChange={() => toggle("mouse")} />
-              Mouse Control
+              <input type="checkbox" checked={perms.remote_input} onChange={() => toggle("remote_input")} />
+              Remote Mouse & Keyboard
             </label>
             <label className="check-item">
-              <input type="checkbox" checked={perms.keyboard} onChange={() => toggle("keyboard")} />
-              Keyboard Input
-            </label>
-            <label className="check-item">
-              <input type="checkbox" checked={perms.clipboard} onChange={() => toggle("clipboard")} />
+              <input type="checkbox" checked={perms.clipboard_sync} onChange={() => toggle("clipboard_sync")} />
               Clipboard Sync
             </label>
             <label className="check-item">
@@ -84,7 +79,7 @@ export function IncomingModal({ incoming, onRespond }: Props) {
               File Transfer
             </label>
             <label className="check-item">
-              <input type="checkbox" checked={perms.audio} onChange={() => toggle("audio")} />
+              <input type="checkbox" checked={perms.audio_stream} onChange={() => toggle("audio_stream")} />
               Audio Stream
             </label>
           </div>

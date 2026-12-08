@@ -22,9 +22,9 @@ pub struct MfH264Encoder {
 impl MfH264Encoder {
     pub fn try_new(width: u32, height: u32, fps: u8, bitrate_kbps: u32) -> Result<Self, String> {
         use windows::Win32::Media::MediaFoundation::{
-            CLSID_CMSH264EncoderMFT, IMFMediaType, IMFTransform, MFCreateMediaType,
-            MFMediaType_Video, MFStartup, MFVideoFormat_H264, MFVideoFormat_NV12,
-            MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+            IMFMediaType, IMFTransform, MFCreateMediaType, MFMediaType_Video, MFStartup,
+            MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+            MFSTARTUP_NOSOCKET, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
             MFT_MESSAGE_NOTIFY_START_OF_STREAM, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
             MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE,
             MF_MT_SUBTYPE, MF_VERSION,
@@ -46,8 +46,10 @@ impl MfH264Encoder {
             MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)
                 .map_err(|e| format!("MFStartup failed: {e}"))?;
 
+            let clsid_h264_mft =
+                windows::core::GUID::from_u128(0x6ca50344_051a_4ded_9779_a43305165e35);
             let mft: IMFTransform =
-                CoCreateInstance(&CLSID_CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)
+                CoCreateInstance(&clsid_h264_mft, None, CLSCTX_INPROC_SERVER)
                     .map_err(|e| format!("H.264 MFT instantiation failed: {e}"))?;
 
             let out_type: IMFMediaType =

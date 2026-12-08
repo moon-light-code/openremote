@@ -44,8 +44,8 @@ pub fn inject_input_event(event: &InputEvent, perms: &SessionPermissions) -> Res
             y_norm,
             monitor_id,
         } => {
-            if !perms.mouse {
-                return Err("mouse input permission not granted".into());
+            if !perms.remote_input {
+                return Err("remote input permission not granted".into());
             }
             let monitors = enumerate_monitors();
             let monitor = monitors
@@ -72,8 +72,8 @@ pub fn inject_input_event(event: &InputEvent, perms: &SessionPermissions) -> Res
             });
         }
         InputEvent::MouseButton { button, pressed } => {
-            if !perms.mouse {
-                return Err("mouse input permission not granted".into());
+            if !perms.remote_input {
+                return Err("remote input permission not granted".into());
             }
             let flag = match (button, pressed) {
                 (MouseButton::Left, true) => MOUSEEVENTF_LEFTDOWN,
@@ -98,8 +98,8 @@ pub fn inject_input_event(event: &InputEvent, perms: &SessionPermissions) -> Res
             });
         }
         InputEvent::MouseScroll { delta_x, delta_y } => {
-            if !perms.mouse {
-                return Err("mouse input permission not granted".into());
+            if !perms.remote_input {
+                return Err("remote input permission not granted".into());
             }
             if delta_y.abs() > 0.001 {
                 let wheel = (*delta_y * 120.0).round() as i32;
@@ -140,8 +140,8 @@ pub fn inject_input_event(event: &InputEvent, perms: &SessionPermissions) -> Res
             pressed,
             modifiers,
         } => {
-            if !perms.keyboard {
-                return Err("keyboard input permission not granted".into());
+            if !perms.remote_input {
+                return Err("remote input permission not granted".into());
             }
             if *pressed {
                 push_modifiers(
@@ -187,8 +187,8 @@ pub fn inject_input_event(event: &InputEvent, perms: &SessionPermissions) -> Res
             }
         }
         InputEvent::TextInput { utf8_text } => {
-            if !perms.keyboard {
-                return Err("keyboard input permission not granted".into());
+            if !perms.remote_input {
+                return Err("remote input permission not granted".into());
             }
             for unit in utf8_text.encode_utf16() {
                 inputs.push(INPUT {

@@ -73,7 +73,7 @@ pub fn load_or_create_identity(data_dir: &Path) -> Result<(IdentityKeypair, Stri
     let id_path = data_dir.join("identity.sealed.json");
 
     #[cfg(windows)]
-    let dpapi = WindowsDpapiKeyStore::new("openremote-desktop-identity");
+    let dpapi = WindowsDpapiKeyStore::new();
 
     if id_path.exists() {
         let env = load_sealed_envelope(&id_path)

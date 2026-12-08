@@ -1,10 +1,9 @@
 export interface SessionPermissions {
   view_screen: boolean;
-  mouse: boolean;
-  keyboard: boolean;
-  clipboard: boolean;
+  remote_input: boolean;
   file_transfer: boolean;
-  audio: boolean;
+  clipboard_sync: boolean;
+  audio_stream: boolean;
 }
 
 export interface DeviceIdentityView {

@@ -5,7 +5,8 @@ use windows::core::BOOL;
 use windows::Win32::Foundation::{LPARAM, RECT};
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORENUMPROC, MONITORINFO,
+    MONITORINFOEXW,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -58,10 +59,11 @@ pub fn virtual_desktop_bounds() -> VirtualDesktopBounds {
 pub fn enumerate_monitors() -> Vec<MonitorDescriptor> {
     let mut monitors: Vec<MonitorDescriptor> = Vec::new();
     let ptr = &mut monitors as *mut Vec<MonitorDescriptor> as isize;
+    let cb: MONITORENUMPROC = Some(enum_monitor_proc);
     // SAFETY: EnumDisplayMonitors invokes enum_monitor_proc synchronously on this thread while
     // `monitors` remains exclusively borrowed and pinned on the stack.
     unsafe {
-        let _ = EnumDisplayMonitors(HDC::default(), None, Some(enum_monitor_proc), LPARAM(ptr));
+        let _ = EnumDisplayMonitors(None, None, cb, LPARAM(ptr));
     }
     if monitors.is_empty() {
         let bounds = virtual_desktop_bounds();

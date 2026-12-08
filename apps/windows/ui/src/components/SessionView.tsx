@@ -259,7 +259,7 @@ export function SessionView({
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!session.permissions.mouse || !canvasRef.current) return;
+    if (!session.permissions.remote_input || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const x_norm = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -274,14 +274,14 @@ export function SessionView({
   };
 
   const handleMouseBtn = (e: React.MouseEvent<HTMLCanvasElement>, pressed: boolean) => {
-    if (!session.permissions.mouse) return;
+    if (!session.permissions.remote_input) return;
     const button = mapMouseButton(e.button);
     if (!button) return;
     onSendInput({ MouseButton: { button, pressed } });
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    if (!session.permissions.mouse) return;
+    if (!session.permissions.remote_input) return;
     onSendInput({
       MouseScroll: {
         delta_x: -Math.sign(e.deltaX),
@@ -291,7 +291,7 @@ export function SessionView({
   };
 
   const handleKey = (e: React.KeyboardEvent<HTMLCanvasElement>, pressed: boolean) => {
-    if (!session.permissions.keyboard) return;
+    if (!session.permissions.remote_input) return;
     e.preventDefault();
     const vk = mapDomKeyToVk(e);
     if (vk > 0) {
@@ -376,7 +376,7 @@ export function SessionView({
           <button
             type="button"
             className="btn-secondary btn-xs"
-            disabled={!session.permissions.clipboard}
+            disabled={!session.permissions.clipboard_sync}
             onClick={onSyncClipboard}
           >
             Push Clipboard
@@ -413,24 +413,16 @@ export function SessionView({
               <label className="check-item">
                 <input
                   type="checkbox"
-                  checked={session.permissions.mouse}
-                  onChange={() => toggleHostPerm("mouse")}
+                  checked={session.permissions.remote_input}
+                  onChange={() => toggleHostPerm("remote_input")}
                 />
-                Mouse Control
+                Mouse & Keyboard Control
               </label>
               <label className="check-item">
                 <input
                   type="checkbox"
-                  checked={session.permissions.keyboard}
-                  onChange={() => toggleHostPerm("keyboard")}
-                />
-                Keyboard Control
-              </label>
-              <label className="check-item">
-                <input
-                  type="checkbox"
-                  checked={session.permissions.clipboard}
-                  onChange={() => toggleHostPerm("clipboard")}
+                  checked={session.permissions.clipboard_sync}
+                  onChange={() => toggleHostPerm("clipboard_sync")}
                 />
                 Clipboard Access
               </label>
@@ -445,8 +437,8 @@ export function SessionView({
               <label className="check-item">
                 <input
                   type="checkbox"
-                  checked={session.permissions.audio}
-                  onChange={() => toggleHostPerm("audio")}
+                  checked={session.permissions.audio_stream}
+                  onChange={() => toggleHostPerm("audio_stream")}
                 />
                 System Audio
               </label>

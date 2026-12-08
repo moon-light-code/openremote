@@ -8,7 +8,7 @@ pub fn read_clipboard_text(perms: &SessionPermissions) -> Result<Option<String>,
     };
     use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 
-    if !perms.clipboard {
+    if !perms.clipboard_sync {
         return Err("clipboard permission is disabled".into());
     }
 
@@ -58,7 +58,7 @@ pub fn write_clipboard_text(text: &str, perms: &SessionPermissions) -> Result<()
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
-    if !perms.clipboard {
+    if !perms.clipboard_sync {
         return Err("clipboard permission is disabled".into());
     }
 
