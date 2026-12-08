@@ -506,7 +506,8 @@ impl OpenRemoteAndroidNode {
             g.hosting_active = false;
             g.temp_password.invalidate();
             g.temp_password_plaintext = None;
-            if let (Some(svc), Some(full)) = (g.mdns_service.as_ref(), g.mdns_fullname.take()) {
+            let full_opt = g.mdns_fullname.take();
+            if let (Some(svc), Some(full)) = (g.mdns_service.as_ref(), full_opt) {
                 let _ = svc.unadvertise(&full);
             }
             emit_state(&g);
@@ -690,7 +691,7 @@ impl OpenRemoteAndroidNode {
             serde_json::from_str(&permissions_json).map_err(|e| FfiError::msg(e.to_string()))?;
 
         self.runtime.block_on(async {
-            let mut pending = {
+            let pending = {
                 let mut g = self.inner.write().await;
                 let Some(p) = g.pending_incoming.take() else {
                     return Err(FfiError::msg("No pending incoming request"));
@@ -1253,7 +1254,7 @@ impl OpenRemoteAndroidNode {
                 emit_state(&g);
             }
             SignalingPayload::SdpAnswer { sdp, hello_bytes } => {
-                let mut pending = {
+                let pending = {
                     let mut g = inner.write().await;
                     let Some(p) = g.pending_outgoing.take() else {
                         return;
@@ -1663,7 +1664,7 @@ fn snapshot_json_inner(g: &NodeInner) -> String {
             .values()
             .map(|p| NearbyDto {
                 device_id: p.announcement.device_id.to_canonical_string(),
-                numeric_formatted: p.announcement.numeric_id().formatted(),
+                numeric_formatted: p.announcement.numeric_id.formatted(),
                 display_name: p.announcement.display_name.clone(),
                 platform: p.announcement.platform.as_str().to_string(),
                 addr: p
