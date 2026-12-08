@@ -235,7 +235,9 @@ impl PeerSessionTransport {
         &self,
         relay_label: &str,
     ) -> Option<(openremote_protocol::TransportKind, String, String)> {
-        let ice = self.pc.sctp().transport().ice_transport();
+        let sctp = self.pc.sctp();
+        let dtls = sctp.transport();
+        let ice = dtls.ice_transport();
         let pair = ice.get_selected_candidate_pair().await?;
         let pair_debug = format!("{pair:?}");
         let kind = classify_candidate_pair_debug(&pair_debug, relay_label);
