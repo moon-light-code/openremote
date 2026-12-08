@@ -32,13 +32,22 @@ jobs:
 
       - name: Setup Android SDK & NDK
         if: steps.check_app.outputs.present == 'true'
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK & Build Tools
-        if: steps.check_app.outputs.present == 'true'
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKM="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)"
+          if [ -z "$SDKM" ]; then
+            echo "sdkmanager not found under $SDK_ROOT" >&2
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKM"
+          echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          (yes | "$SDKM" --licenses > /dev/null) || true
+          "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
       - name: Setup Rust with Android targets
         if: steps.check_app.outputs.present == 'true'
@@ -52,8 +61,6 @@ jobs:
 
       - name: Build Rust UniFFI shared libraries
         if: steps.check_app.outputs.present == 'true'
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
         run: |
           chmod +x scripts/build-android-rust.sh
           ./scripts/build-android-rust.sh
