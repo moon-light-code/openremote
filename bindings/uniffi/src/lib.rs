@@ -1726,8 +1726,7 @@ impl OpenRemoteAndroidNode {
                         }
                     }
                     WireMessage::FileTransfer(ft) => {
-                        Self::handle_wire_file_transfer(&inner, &transport, &seq_counter, ft)
-                            .await;
+                        Self::handle_wire_file_transfer(&inner, &transport, &seq_counter, ft).await;
                     }
                     WireMessage::Diagnostics(DiagnosticsMessage::Ping { seq, sent_at_ms }) => {
                         let _ = transport

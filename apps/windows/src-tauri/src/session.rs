@@ -1214,11 +1214,7 @@ impl AppRuntime {
             }
         }
         if let Some(tid) = resume_id.filter(|_| should_pump) {
-            self.spawn_outbound_transfer_pump(
-                Arc::clone(transport),
-                Arc::clone(seq_counter),
-                tid,
-            );
+            self.spawn_outbound_transfer_pump(Arc::clone(transport), Arc::clone(seq_counter), tid);
         }
         let g = self.inner.read().await;
         emit_snapshot(&g, &build_snapshot(&g));
@@ -2453,7 +2449,8 @@ impl AppRuntime {
                         let _ = write_clipboard_text(&text, &perms);
                     }
                     WireMessage::FileTransfer(ft) => {
-                        rt.handle_wire_file_transfer(&transport, &seq_counter, ft).await;
+                        rt.handle_wire_file_transfer(&transport, &seq_counter, ft)
+                            .await;
                     }
                     WireMessage::Control(SessionControl::Terminate { .. }) => {
                         let _ = rt.emergency_disconnect().await;

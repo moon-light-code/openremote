@@ -320,8 +320,7 @@ impl FileTransferManager {
             } => {
                 let final_path = resolve_confined_path(&self.download_dir, &relative_path)?;
                 if let Some(parent) = final_path.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| FileTransferError::Io(e.to_string()))?;
+                    fs::create_dir_all(parent).map_err(|e| FileTransferError::Io(e.to_string()))?;
                 }
                 let part_path = PathBuf::from(format!("{}.part", final_path.display()));
                 let existing = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
@@ -622,7 +621,9 @@ mod tests {
         receiver.handle_message(c1, &perms).unwrap();
         assert!(dst_dir.join("big.bin.part").exists());
 
-        let cancel_msg = receiver.cancel_local(big_id, "User cancelled".into()).unwrap();
+        let cancel_msg = receiver
+            .cancel_local(big_id, "User cancelled".into())
+            .unwrap();
         sender.handle_message(cancel_msg, &perms).unwrap();
         assert!(!dst_dir.join("big.bin.part").exists());
         assert!(!dst_dir.join("big.bin").exists());
@@ -647,7 +648,9 @@ mod tests {
             Err(FileTransferError::PermissionDenied)
         ));
 
-        let (id, offer) = sender.prepare_send(&f, "secret.dat".into(), &allowed).unwrap();
+        let (id, offer) = sender
+            .prepare_send(&f, "secret.dat".into(), &allowed)
+            .unwrap();
         let acc = receiver.handle_message(offer, &allowed).unwrap().unwrap();
         sender.handle_message(acc, &allowed).unwrap();
         let mut chunk = sender.next_outbound_chunk(id, &allowed).unwrap().unwrap();
