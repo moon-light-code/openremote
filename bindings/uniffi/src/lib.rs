@@ -328,8 +328,8 @@ impl OpenRemoteAndroidNode {
             .ok()
             .and_then(|s| serde_json::from_str::<AndroidAppSettings>(&s).ok())
             .unwrap_or_default();
-        let device_store = DeviceManagementStore::load_from_file(&dir.join("devices.json"))
-            .unwrap_or_default();
+        let device_store =
+            DeviceManagementStore::load_from_file(&dir.join("devices.json")).unwrap_or_default();
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -483,13 +483,13 @@ impl OpenRemoteAndroidNode {
             };
 
             if !disc_url.trim().is_empty() {
-                if let Ok(client) = SelfHostedDiscoveryClient::new(
-                    &openremote_discovery::DiscoveryServerProfile {
+                if let Ok(client) =
+                    SelfHostedDiscoveryClient::new(&openremote_discovery::DiscoveryServerProfile {
                         name: "Android Discovery".into(),
                         base_url: disc_url,
                         community_access_token: None,
-                    },
-                ) {
+                    })
+                {
                     let _ = client.register(&id_clone, ann, now).await;
                 }
             }
@@ -523,12 +523,17 @@ impl OpenRemoteAndroidNode {
         self.runtime.block_on(async {
             let mut g = self.inner.write().await;
             parsed.unattended_password_hash = g.settings.unattended_password_hash.clone();
-            if let Some(pw) = new_unattended_password.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(pw) = new_unattended_password
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 if pw.len() < 10 {
-                    return Err(FfiError::msg("Unattended password must be >= 10 characters"));
+                    return Err(FfiError::msg(
+                        "Unattended password must be >= 10 characters",
+                    ));
                 }
-                let hashed = PasswordManager::hash_password(pw)
-                    .map_err(|e| FfiError::msg(e.to_string()))?;
+                let hashed =
+                    PasswordManager::hash_password(pw).map_err(|e| FfiError::msg(e.to_string()))?;
                 parsed.unattended_password_hash = Some(hashed);
             }
             if parsed.unattended_access_enabled && parsed.unattended_password_hash.is_none() {
@@ -552,7 +557,10 @@ impl OpenRemoteAndroidNode {
         password: String,
         permissions_json: String,
     ) -> Result<(), FfiError> {
-        let _guard = self.connect_lock.lock().map_err(|_| FfiError::msg("lock error"))?;
+        let _guard = self
+            .connect_lock
+            .lock()
+            .map_err(|_| FfiError::msg("lock error"))?;
         let permissions: SessionPermissions =
             serde_json::from_str(&permissions_json).map_err(|e| FfiError::msg(e.to_string()))?;
 
@@ -602,7 +610,13 @@ impl OpenRemoteAndroidNode {
                 }
                 let effective_sig = peer_sig.unwrap_or_else(|| g.settings.signaling_url.clone());
                 let net_cfg = build_net_cfg(&g.settings);
-                (d, addrs, effective_sig, clone_identity(&g.identity), net_cfg)
+                (
+                    d,
+                    addrs,
+                    effective_sig,
+                    clone_identity(&g.identity),
+                    net_cfg,
+                )
             };
 
             let signal = if let Some(addr) = lan_addrs.first() {
@@ -864,7 +878,10 @@ impl OpenRemoteAndroidNode {
                     .active_session
                     .as_ref()
                     .ok_or_else(|| FfiError::msg("No active session"))?;
-                (Arc::clone(&sess.transport), sess.seq_counter.fetch_add(1, Ordering::Relaxed))
+                (
+                    Arc::clone(&sess.transport),
+                    sess.seq_counter.fetch_add(1, Ordering::Relaxed),
+                )
             };
             transport
                 .send_encrypted(&WireEnvelope::new(seq, WireMessage::Input(ev)))
@@ -884,7 +901,10 @@ impl OpenRemoteAndroidNode {
                 if !sess.guard.permissions.clipboard_sync {
                     return Err(FfiError::msg("Clipboard permission disabled"));
                 }
-                (Arc::clone(&sess.transport), sess.seq_counter.fetch_add(1, Ordering::Relaxed))
+                (
+                    Arc::clone(&sess.transport),
+                    sess.seq_counter.fetch_add(1, Ordering::Relaxed),
+                )
             };
             transport
                 .send_encrypted(&WireEnvelope::new(
@@ -1124,7 +1144,8 @@ impl OpenRemoteAndroidNode {
                         changed = true;
                     }
                 }
-                g.nearby_peers.retain(|_, p| !p.announcement.is_expired(now));
+                g.nearby_peers
+                    .retain(|_, p| !p.announcement.is_expired(now));
                 if changed {
                     emit_state(&g);
                 }
@@ -1261,10 +1282,12 @@ impl OpenRemoteAndroidNode {
                         .unwrap_or_else(|| from.short_fingerprint());
                     (g.identity.device_id(), g.revocations.clone(), name)
                 };
-                let Ok(completed) = pending
-                    .handshake_ctx
-                    .complete_with_server_hello(&srv_hello, &revocations, &own_id, now_ms())
-                else {
+                let Ok(completed) = pending.handshake_ctx.complete_with_server_hello(
+                    &srv_hello,
+                    &revocations,
+                    &own_id,
+                    now_ms(),
+                ) else {
                     return;
                 };
                 pending
@@ -1386,10 +1409,7 @@ impl OpenRemoteAndroidNode {
                     .as_ref()
                     .map(|s| s.guard.permissions)
                     .unwrap_or_else(SessionPermissions::view_only);
-                let is_host = g
-                    .active_session
-                    .as_ref()
-                    .is_some_and(|s| s.role == "host");
+                let is_host = g.active_session.as_ref().is_some_and(|s| s.role == "host");
                 if let Some((kind, _, _)) = transport.selected_transport_route("").await {
                     let (label, relayed) = match kind {
                         TransportKind::DirectLan => ("Direct LAN".into(), false),
@@ -1458,8 +1478,7 @@ impl OpenRemoteAndroidNode {
                                 );
                             }
                             CodecKind::RgbaLz4Tiles => {
-                                if let Some(rgba) =
-                                    delta_decoder.decode_frame(width, height, &data)
+                                if let Some(rgba) = delta_decoder.decode_frame(width, height, &data)
                                 {
                                     cb.on_video_frame(
                                         "rgba".into(),
@@ -1496,11 +1515,11 @@ impl OpenRemoteAndroidNode {
                             CodecKind::PcmS16Le => data,
                             _ => continue,
                         };
-                        inner
-                            .read()
-                            .await
-                            .callbacks
-                            .on_audio_frame(sample_rate, channels, pcm_bytes);
+                        inner.read().await.callbacks.on_audio_frame(
+                            sample_rate,
+                            channels,
+                            pcm_bytes,
+                        );
                     }
                     WireMessage::Input(ev) => {
                         let (perms, cb) = {
@@ -1581,16 +1600,14 @@ impl OpenRemoteAndroidNode {
                             (
                                 AuthMethod::UnattendedPassword,
                                 AuthCredential::Password { secret },
-                            ) => {
-                                inner
-                                    .read()
-                                    .await
-                                    .settings
-                                    .unattended_password_hash
-                                    .as_deref()
-                                    .and_then(|h| PasswordManager::verify_password(&secret, h).ok())
-                                    .unwrap_or(false)
-                            }
+                            ) => inner
+                                .read()
+                                .await
+                                .settings
+                                .unattended_password_hash
+                                .as_deref()
+                                .and_then(|h| PasswordManager::verify_password(&secret, h).ok())
+                                .unwrap_or(false),
                             _ => false,
                         };
                         if !ok {
@@ -1649,7 +1666,12 @@ fn snapshot_json_inner(g: &NodeInner) -> String {
                 numeric_formatted: p.announcement.numeric_id().formatted(),
                 display_name: p.announcement.display_name.clone(),
                 platform: p.announcement.platform.as_str().to_string(),
-                addr: p.announcement.direct_addrs.first().cloned().unwrap_or_default(),
+                addr: p
+                    .announcement
+                    .direct_addrs
+                    .first()
+                    .cloned()
+                    .unwrap_or_default(),
             })
             .collect(),
         pending_incoming: g.pending_incoming.as_ref().map(|p| IncomingDto {

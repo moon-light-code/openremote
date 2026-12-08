@@ -7,7 +7,7 @@ license = "Apache-2.0"
 [workspace]
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 name = "openremote_core_ffi"
 
 [[bin]]
