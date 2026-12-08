@@ -12,7 +12,7 @@ cargo ndk \
   -t arm64-v8a \
   -t armeabi-v7a \
   -t x86_64 \
-  -p 29 \
+  --platform 29 \
   -o "$JNI_OUT" \
   build --manifest-path "$ROOT_DIR/bindings/uniffi/Cargo.toml" --release
 

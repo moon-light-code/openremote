@@ -46,8 +46,14 @@ jobs:
           echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           (yes | "$SDKM" --licenses > /dev/null) || true
-          "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          NDK_PATH="${ANDROID_NDK_ROOT:-}"
+          if [ -z "$NDK_PATH" ] || [ ! -d "$NDK_PATH" ]; then
+            NDK_PATH="$SDK_ROOT/ndk/27.2.12479018"
+            "$SDKM" "ndk;27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
 
       - name: Setup Rust with Android targets
         if: steps.check_app.outputs.present == 'true'
