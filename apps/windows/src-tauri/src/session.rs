@@ -772,7 +772,7 @@ impl AppRuntime {
             } else {
                 let seq = sess.next_seq();
                 let transport = Arc::clone(&sess.transport);
-                let _ = tokio::spawn(async move {
+                tokio::spawn(async move {
                     let _ = transport
                         .send_encrypted(&WireEnvelope::new(
                             seq,
@@ -1724,7 +1724,14 @@ impl AppRuntime {
                     let loop_start = std::time::Instant::now();
 
                     if let Ok(Some(mut cap)) = capturer.capture_next(Duration::from_millis(25)) {
-                        let force_kf = frame_idx % 60 == 0;
+                        if frame_idx == 0 {
+                            tracing::info!(
+                                capture = cap.backend_name,
+                                encoder = encoder.codec_label(),
+                                "Windows desktop stream started"
+                            );
+                        }
+                        let force_kf = frame_idx.is_multiple_of(60);
                         let (codec, w, h, kf, data) = encoder.encode_bgra_frame(
                             cap.width,
                             cap.height,

@@ -13,7 +13,6 @@ pub struct MfH264Encoder {
     width: u32,
     height: u32,
     fps: u8,
-    bitrate_bps: u32,
     timestamp_100ns: i64,
     nv12_scratch: Vec<u8>,
 }
@@ -108,7 +107,6 @@ impl MfH264Encoder {
                 width: w,
                 height: h,
                 fps: fps.max(1),
-                bitrate_bps,
                 timestamp_100ns: 0,
                 nv12_scratch: Vec::with_capacity((w as usize) * (h as usize) * 3 / 2),
             })
@@ -232,10 +230,6 @@ impl MfH264Encoder {
 
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
-    }
-
-    pub fn bitrate_kbps(&self) -> u32 {
-        self.bitrate_bps / 1000
     }
 }
 
