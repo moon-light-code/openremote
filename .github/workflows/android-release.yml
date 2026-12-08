@@ -61,6 +61,12 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
+      - name: Cache Cargo dependencies
+        if: steps.check_app.outputs.present == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "bindings/uniffi"
+
       - name: Install cargo-ndk
         if: steps.check_app.outputs.present == 'true'
         run: cargo install cargo-ndk --locked
