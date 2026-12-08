@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
-use windows::core::BOOL;
-#[cfg(windows)]
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORENUMPROC, MONITORINFO,
