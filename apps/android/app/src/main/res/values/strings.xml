@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenRemote</string>
+    <string name="accessibility_service_label">OpenRemote Remote Input Service</string>
+    <string name="accessibility_service_description">Allows explicitly approved remote partners to send touch gestures, scrolling, navigation, and keyboard input while screen sharing is active. Disabled by default and never controls protected system or banking windows.</string>
+</resources>

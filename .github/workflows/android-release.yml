@@ -54,30 +54,34 @@ jobs:
         if: steps.check_app.outputs.present == 'true'
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-        run: ./scripts/build-android-rust.sh
+        run: |
+          chmod +x scripts/build-android-rust.sh
+          ./scripts/build-android-rust.sh
 
       - name: Configure optional release signing from secrets
-        if: steps.check_app.outputs.present == 'true' && env.ANDROID_KEYSTORE_BASE64 != ''
+        if: steps.check_app.outputs.present == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/android/release.keystore
-          cat <<EOF > apps/android/keystore.properties
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/android/release.keystore
+            cat <<EOF > apps/android/keystore.properties
           storeFile=release.keystore
           storePassword=$ANDROID_KEYSTORE_PASSWORD
           keyAlias=$ANDROID_KEY_ALIAS
           keyPassword=$ANDROID_KEY_PASSWORD
           EOF
+          fi
 
-      - name: Build Debug APK, Release APK, and Release AAB
+      - name: Run Android Unit Tests, Debug APK, Release APK, and Release AAB
         if: steps.check_app.outputs.present == 'true'
         working-directory: apps/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease bundleRelease --no-daemon
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease bundleRelease --no-daemon
 
       - name: Cleanup transient signing files
         if: always() && steps.check_app.outputs.present == 'true'

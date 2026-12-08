@@ -108,3 +108,43 @@ jobs:
       - name: Run Windows app unit tests
         if: steps.has_win.outputs.present == 'true'
         run: cargo test --manifest-path apps/windows/src-tauri/Cargo.toml
+
+  android-ffi:
+    name: Android UniFFI Crate Check & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check UniFFI crate exists
+        id: has_ffi
+        shell: bash
+        run: |
+          if [ -f "bindings/uniffi/Cargo.toml" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Rust toolchain
+        if: steps.has_ffi.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        if: steps.has_ffi.outputs.present == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "bindings/uniffi"
+
+      - name: Check UniFFI formatting
+        if: steps.has_ffi.outputs.present == 'true'
+        run: cargo fmt --manifest-path bindings/uniffi/Cargo.toml -- --check
+
+      - name: Run UniFFI Clippy
+        if: steps.has_ffi.outputs.present == 'true'
+        run: cargo clippy --manifest-path bindings/uniffi/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run UniFFI unit tests
+        if: steps.has_ffi.outputs.present == 'true'
+        run: cargo test --manifest-path bindings/uniffi/Cargo.toml

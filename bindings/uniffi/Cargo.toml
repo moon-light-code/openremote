@@ -1,0 +1,32 @@
+[package]
+name = "openremote-core-ffi"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+name = "openremote_core_ffi"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+
+[dependencies]
+futures = "0.3"
+openremote-discovery = { path = "../../core/discovery" }
+openremote-identity = { path = "../../core/identity" }
+openremote-media = { path = "../../core/media" }
+openremote-networking = { path = "../../core/networking" }
+openremote-protocol = { path = "../../core/protocol" }
+openremote-security = { path = "../../core/security" }
+openremote-signaling = { path = "../../core/signaling" }
+postcard = { version = "1.0", features = ["alloc"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.40", features = ["full"] }
+uniffi = { version = "0.28", features = ["cli"] }
+webrtc = "=0.12.0"
