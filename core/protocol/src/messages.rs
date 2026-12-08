@@ -140,6 +140,9 @@ pub enum CodecKind {
     H264,
     Vp8,
     Opus,
+    ImaAdpcm,
+    PcmS16Le,
+    RgbaLz4Tiles,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
