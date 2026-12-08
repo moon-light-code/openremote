@@ -48,9 +48,8 @@ impl MfH264Encoder {
 
             let clsid_h264_mft =
                 windows::core::GUID::from_u128(0x6ca50344_051a_4ded_9779_a43305165e35);
-            let mft: IMFTransform =
-                CoCreateInstance(&clsid_h264_mft, None, CLSCTX_INPROC_SERVER)
-                    .map_err(|e| format!("H.264 MFT instantiation failed: {e}"))?;
+            let mft: IMFTransform = CoCreateInstance(&clsid_h264_mft, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| format!("H.264 MFT instantiation failed: {e}"))?;
 
             let out_type: IMFMediaType =
                 MFCreateMediaType().map_err(|e| format!("MFCreateMediaType out: {e}"))?;
