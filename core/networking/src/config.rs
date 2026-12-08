@@ -70,7 +70,6 @@ pub fn build_rtc_configuration(
                     urls: turn.urls.clone(),
                     username: turn.username.clone(),
                     credential: turn.credential.clone(),
-                    ..Default::default()
                 });
             }
             if stage == ConnectivityStage::ForcedRelayDiagnostic {
