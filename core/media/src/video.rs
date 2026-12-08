@@ -83,7 +83,9 @@ impl RgbaDeltaCodec {
         rgba: &[u8],
         force_keyframe: bool,
     ) -> (bool, Vec<u8>) {
-        let expected_len = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+        let expected_len = (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(4);
         if expected_len == 0 || rgba.len() < expected_len {
             return (true, Vec::new());
         }
@@ -123,7 +125,9 @@ impl RgbaDeltaCodec {
         if packet.len() <= 1 {
             return None;
         }
-        let expected_len = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+        let expected_len = (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(4);
         if expected_len == 0 {
             return None;
         }
@@ -138,13 +142,12 @@ impl RgbaDeltaCodec {
             self.height = height;
             self.prev_rgba = decoded.clone();
             Some(decoded)
+        } else if self.width != width
+            || self.height != height
+            || self.prev_rgba.len() != expected_len
+        {
+            None
         } else {
-            if self.width != width
-                || self.height != height
-                || self.prev_rgba.len() != expected_len
-            {
-                return None;
-            }
             for (prev, &delta) in self.prev_rgba.iter_mut().zip(decoded.iter()) {
                 *prev ^= delta;
             }

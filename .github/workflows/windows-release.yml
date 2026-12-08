@@ -42,12 +42,17 @@ jobs:
       - name: Install Windows UI dependencies
         if: steps.check_app.outputs.present == 'true'
         working-directory: apps/windows/ui
-        run: npm ci
+        run: npm install
+
+      - name: Build Windows UI
+        if: steps.check_app.outputs.present == 'true'
+        working-directory: apps/windows/ui
+        run: npm run build
 
       - name: Build Tauri Release & NSIS/MSI Installers
         if: steps.check_app.outputs.present == 'true'
         working-directory: apps/windows
-        run: npm --prefix ui run build; npx --prefix ui tauri build --bundles nsis,msi
+        run: npx --prefix ui tauri build --bundles nsis,msi
 
       - name: Generate SHA256 Checksums
         if: steps.check_app.outputs.present == 'true'
@@ -55,7 +60,12 @@ jobs:
         run: |
           $out = "dist-windows"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Get-ChildItem -Recurse "target/release/bundle" -Include *.exe,*.msi | Copy-Item -Destination $out
+          $roots = @("target/release/bundle", "apps/windows/src-tauri/target/release/bundle") | Where-Object { Test-Path $_ }
+          $bundles = Get-ChildItem -Path $roots -Recurse -Include *.exe,*.msi
+          if (-not $bundles -or $bundles.Count -eq 0) {
+            throw "Expected at least one Windows NSIS/MSI installer artifact"
+          }
+          $bundles | Copy-Item -Destination $out
           Get-ChildItem $out | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Out-File "$out/SHA256SUMS.txt"
 
       - name: Upload Windows Artifacts

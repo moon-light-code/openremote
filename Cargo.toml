@@ -12,6 +12,9 @@ members = [
     "infrastructure/signaling-server",
     "infrastructure/bootstrap-node",
 ]
+exclude = [
+    "apps/windows/src-tauri",
+]
 
 [workspace.package]
 version = "0.1.0"

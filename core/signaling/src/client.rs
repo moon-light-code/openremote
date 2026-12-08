@@ -236,6 +236,11 @@ impl SignalingClient {
     pub async fn next_event(&mut self) -> Option<SignalingEvent> {
         self.events_rx.recv().await
     }
+
+    pub fn take_events_rx(&mut self) -> mpsc::UnboundedReceiver<SignalingEvent> {
+        let (_tx, rx) = mpsc::unbounded_channel();
+        std::mem::replace(&mut self.events_rx, rx)
+    }
 }
 
 #[derive(Serialize)]

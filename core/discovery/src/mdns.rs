@@ -202,6 +202,21 @@ impl MdnsDiscoveryService {
             .map_err(|e| DiscoveryError::Mdns(e.to_string()))
     }
 
+    pub fn poll_resolved(
+        rx: &mdns_sd::Receiver<ServiceEvent>,
+        revocations: &RevocationList,
+        now_ms: u64,
+    ) -> Option<DiscoveredLanPeer> {
+        while let Ok(ev) = rx.try_recv() {
+            if let ServiceEvent::ServiceResolved(info) = ev {
+                if let Ok(peer) = resolved_service_to_peer(&info, revocations, now_ms) {
+                    return Some(peer);
+                }
+            }
+        }
+        None
+    }
+
     pub fn shutdown(self) -> Result<(), DiscoveryError> {
         self.daemon
             .shutdown()

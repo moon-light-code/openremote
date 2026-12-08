@@ -223,6 +223,16 @@ impl PeerSessionTransport {
         self.inbound_rx.recv().await
     }
 
+    pub fn take_local_candidates_rx(&mut self) -> mpsc::UnboundedReceiver<RTCIceCandidateInit> {
+        let (_tx, rx) = mpsc::unbounded_channel();
+        std::mem::replace(&mut self.local_candidates_rx, rx)
+    }
+
+    pub fn take_inbound_rx(&mut self) -> mpsc::UnboundedReceiver<WireEnvelope> {
+        let (_tx, rx) = mpsc::unbounded_channel();
+        std::mem::replace(&mut self.inbound_rx, rx)
+    }
+
     pub fn dc_open_watcher(&self) -> watch::Receiver<bool> {
         self.dc_open_rx.clone()
     }
