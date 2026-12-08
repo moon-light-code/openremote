@@ -2,7 +2,7 @@ use openremote_media::{bgra_to_nv12, nv12_dimensions, RgbaDeltaCodec};
 use openremote_protocol::CodecKind;
 
 pub fn bgra_to_rgba_inplace(buf: &mut [u8]) {
-    for px in buf.chunks_exact_mut(4) {
+    for px in buf.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
 }

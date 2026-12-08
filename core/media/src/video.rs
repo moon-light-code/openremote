@@ -27,7 +27,7 @@ pub fn bgra_to_nv12(bgra: &[u8], width: u32, height: u32, nv12_out: &mut Vec<u8>
     for row in 0..h_us {
         let src_row = &bgra[row * src_stride..row * src_stride + w_us * 4];
         let y_row = &mut y_plane[row * w_us..(row + 1) * w_us];
-        for (px, y_dst) in src_row.chunks_exact(4).zip(y_row.iter_mut()) {
+        for (px, y_dst) in src_row.as_chunks::<4>().0.iter().zip(y_row.iter_mut()) {
             let b = px[0] as i32;
             let g = px[1] as i32;
             let r = px[2] as i32;

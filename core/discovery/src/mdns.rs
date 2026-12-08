@@ -209,7 +209,8 @@ impl MdnsDiscoveryService {
     ) -> Option<DiscoveredLanPeer> {
         while let Ok(ev) = rx.try_recv() {
             if let ServiceEvent::ServiceResolved(info) = ev {
-                if let Ok(peer) = resolved_service_to_peer(&info, revocations, now_ms) {
+                let resolved = info.as_resolved_service();
+                if let Ok(peer) = resolved_service_to_peer(&resolved, revocations, now_ms) {
                     return Some(peer);
                 }
             }

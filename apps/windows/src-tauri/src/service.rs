@@ -164,7 +164,8 @@ pub fn set_unattended_password(
 /// unattended hosting across lock/UAC screens (`disabled by default`).
 pub fn windows_service_install_command(exe_path: &str) -> String {
     format!(
-        "sc.exe create OpenRemoteHost binPath= \"\\\"{exe_path}\\\" --headless-host\" start= demand DisplayName= \"OpenRemote Host Service\""
+        "sc.exe create OpenRemoteHost binPath= \"\\\"{exe_path}\\\" --headless-host\" \
+         start= demand DisplayName= \"OpenRemote Host Service\""
     )
 }
 

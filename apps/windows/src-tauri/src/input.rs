@@ -144,7 +144,15 @@ pub fn inject_input_event(event: &InputEvent, perms: &SessionPermissions) -> Res
                 return Err("keyboard input permission not granted".into());
             }
             if *pressed {
-                push_modifiers(&mut inputs, modifiers, true, VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN);
+                push_modifiers(
+                    &mut inputs,
+                    modifiers,
+                    true,
+                    VK_CONTROL,
+                    VK_SHIFT,
+                    VK_MENU,
+                    VK_LWIN,
+                );
             }
             let mut flags = if *pressed { Default::default() } else { KEYEVENTF_KEYUP };
             if *key_code == 0 && *scan_code != 0 {
@@ -163,7 +171,15 @@ pub fn inject_input_event(event: &InputEvent, perms: &SessionPermissions) -> Res
                 },
             });
             if !*pressed {
-                push_modifiers(&mut inputs, modifiers, false, VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN);
+                push_modifiers(
+                    &mut inputs,
+                    modifiers,
+                    false,
+                    VK_CONTROL,
+                    VK_SHIFT,
+                    VK_MENU,
+                    VK_LWIN,
+                );
             }
         }
         InputEvent::TextInput { utf8_text } => {

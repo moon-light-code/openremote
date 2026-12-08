@@ -14,7 +14,9 @@ use openremote_discovery::{
 use openremote_identity::{
     DeviceId, IdentityKeypair, NumericConnectionId, PublicIdentity, RevocationList,
 };
-use openremote_media::{AdaptiveQualityController, ImaAdpcmDecoder, QualityPreset, RgbaDeltaCodec, VideoStreamConfig};
+use openremote_media::{
+    AdaptiveQualityController, ImaAdpcmDecoder, QualityPreset, RgbaDeltaCodec, VideoStreamConfig,
+};
 use openremote_networking::{
     build_rtc_configuration, ConnectivityStage, NetworkConfig, PeerSessionTransport,
 };
@@ -464,7 +466,8 @@ impl AppRuntime {
         req: ConnectRequest,
     ) -> Result<DashboardSnapshot, String> {
         let _lock = self.connect_lock.lock().await;
-        let (target_device_id, lan_addrs, remote_sig_url) = self.resolve_peer(&req.target_id).await?;
+        let (target_device_id, lan_addrs, remote_sig_url) =
+            self.resolve_peer(&req.target_id).await?;
 
         let (net_cfg, identity, own_signaling_profile) = {
             let g = self.inner.read().await;
@@ -656,7 +659,11 @@ impl AppRuntime {
             hello_bytes,
         })?;
 
-        self.spawn_ice_candidate_forwarder(candidates_rx, Arc::clone(&pending.signal), Arc::clone(&stop_flag));
+        self.spawn_ice_candidate_forwarder(
+            candidates_rx,
+            Arc::clone(&pending.signal),
+            Arc::clone(&stop_flag),
+        );
         self.spawn_host_session_loops(
             pending.transport,
             inbound_rx,
@@ -733,7 +740,10 @@ impl AppRuntime {
                 let seq = sess.next_seq();
                 Some((
                     Arc::clone(&sess.transport),
-                    WireEnvelope::new(seq, WireMessage::Control(SessionControl::PermissionUpdate(permissions))),
+                    WireEnvelope::new(
+                        seq,
+                        WireMessage::Control(SessionControl::PermissionUpdate(permissions)),
+                    ),
                 ))
             } else {
                 None
@@ -886,7 +896,11 @@ impl AppRuntime {
         Ok(text)
     }
 
-    pub async fn block_device(&self, device_id_str: String, reason: String) -> Result<DashboardSnapshot, String> {
+    pub async fn block_device(
+        &self,
+        device_id_str: String,
+        reason: String,
+    ) -> Result<DashboardSnapshot, String> {
         let dev = DeviceId::from_canonical_string(&device_id_str)
             .map_err(|e| format!("Invalid DeviceId: {e}"))?;
         let mut g = self.inner.write().await;
@@ -908,7 +922,10 @@ impl AppRuntime {
         Ok(snap)
     }
 
-    pub async fn remove_trusted_device(&self, device_id_str: String) -> Result<DashboardSnapshot, String> {
+    pub async fn remove_trusted_device(
+        &self,
+        device_id_str: String,
+    ) -> Result<DashboardSnapshot, String> {
         let dev = DeviceId::from_canonical_string(&device_id_str)
             .map_err(|e| format!("Invalid DeviceId: {e}"))?;
         let mut g = self.inner.write().await;
@@ -924,8 +941,9 @@ impl AppRuntime {
         if let Some(sess) = g.active_session.as_ref() {
             let dev_id = sess.peer_device_id;
             if let Some(peer) = g.nearby_peers.get(&dev_id).cloned() {
-                let pub_id = PublicIdentity::new(peer.announcement.public_key, peer.announcement.epoch)
-                    .map_err(|e| format!("Invalid identity: {e}"))?;
+                let pub_id =
+                    PublicIdentity::new(peer.announcement.public_key, peer.announcement.epoch)
+                        .map_err(|e| format!("Invalid identity: {e}"))?;
                 let _ = g.device_store.trust_device(TrustedDevice {
                     identity: pub_id,
                     nickname: if nickname.trim().is_empty() {
@@ -986,10 +1004,15 @@ impl AppRuntime {
 
                     while let Some(Ok(frame)) = ws_rx.next().await {
                         if let WsMessage::Text(txt) = frame {
-                            if let Ok(parsed) = serde_json::from_str::<LanWireMessage>(txt.as_str()) {
+                            if let Ok(parsed) = serde_json::from_str::<LanWireMessage>(txt.as_str())
+                            {
                                 let sender = Arc::new(SignalSender::Lan(out_tx.clone()));
                                 rt_conn
-                                    .handle_signaling_payload(parsed.from_device_id, parsed.payload, sender)
+                                    .handle_signaling_payload(
+                                        parsed.from_device_id,
+                                        parsed.payload,
+                                        sender,
+                                    )
                                     .await;
                             }
                         }
@@ -1072,7 +1095,9 @@ impl AppRuntime {
                 let now = now_ms();
                 let own_id = g.identity.device_id();
                 let mut updated = false;
-                while let Some(peer) = MdnsDiscoveryService::poll_resolved(&rx, &g.revocations, now) {
+                while let Some(peer) =
+                    MdnsDiscoveryService::poll_resolved(&rx, &g.revocations, now)
+                {
                     if peer.announcement.device_id != own_id {
                         g.nearby_peers.insert(peer.announcement.device_id, peer);
                         updated = true;
@@ -1193,7 +1218,10 @@ impl AppRuntime {
         Ok(())
     }
 
-    async fn resolve_peer(&self, target_raw: &str) -> Result<(DeviceId, Vec<String>, Option<String>), String> {
+    async fn resolve_peer(
+        &self,
+        target_raw: &str,
+    ) -> Result<(DeviceId, Vec<String>, Option<String>), String> {
         let trimmed = target_raw.trim();
         let (nearby, servers, identity, revocations) = {
             let g = self.inner.read().await;
@@ -1217,7 +1245,10 @@ impl AppRuntime {
             }
             for prof in &servers {
                 if let Ok(client) = SelfHostedDiscoveryClient::new(prof) {
-                    if let Ok(Some(ann)) = client.lookup_device(&identity, &dev_id, &revocations, now_ms()).await {
+                    if let Ok(Some(ann)) = client
+                        .lookup_device(&identity, &dev_id, &revocations, now_ms())
+                        .await
+                    {
                         return Ok((ann.device_id, ann.direct_addrs, ann.signaling_url));
                     }
                 }
@@ -1237,14 +1268,20 @@ impl AppRuntime {
             }
             for prof in &servers {
                 if let Ok(client) = SelfHostedDiscoveryClient::new(prof) {
-                    if let Ok(list) = client.lookup_numeric(&identity, nid, &revocations, now_ms()).await {
+                    if let Ok(list) = client
+                        .lookup_numeric(&identity, nid, &revocations, now_ms())
+                        .await
+                    {
                         if let Some(ann) = list.into_iter().next() {
                             return Ok((ann.device_id, ann.direct_addrs, ann.signaling_url));
                         }
                     }
                 }
             }
-            return Err("Numeric ID could not be resolved on LAN or configured discovery servers. Enter canonical Device ID if signaling directly.".into());
+            return Err(
+                "Numeric ID not found on LAN or discovery servers; enter canonical or_ DeviceId."
+                    .into(),
+            );
         }
 
         Err("Enter a valid 9-digit Connection ID or canonical Device ID (or_...)".into())
@@ -1277,11 +1314,23 @@ impl AppRuntime {
                     username_fragment: None,
                 };
                 let g = self.inner.read().await;
-                if let Some(p) = g.pending_incoming.as_ref().filter(|p| p.peer_identity.device_id == from_device_id) {
+                if let Some(p) = g
+                    .pending_incoming
+                    .as_ref()
+                    .filter(|p| p.peer_identity.device_id == from_device_id)
+                {
                     let _ = p.transport.add_ice_candidate(init).await;
-                } else if let Some(p) = g.pending_outgoing.as_ref().filter(|p| p.peer_device_id == from_device_id) {
+                } else if let Some(p) = g
+                    .pending_outgoing
+                    .as_ref()
+                    .filter(|p| p.peer_device_id == from_device_id)
+                {
                     let _ = p.transport.add_ice_candidate(init).await;
-                } else if let Some(s) = g.active_session.as_ref().filter(|s| s.peer_device_id == from_device_id) {
+                } else if let Some(s) = g
+                    .active_session
+                    .as_ref()
+                    .filter(|s| s.peer_device_id == from_device_id)
+                {
                     let _ = s.transport.add_ice_candidate(init).await;
                 }
             }
@@ -1802,7 +1851,10 @@ impl AppRuntime {
                         ..
                     }) => {
                         if let Ok(mut q) = q_ctrl_rx.lock() {
-                            let _ = q.update_network_metrics(50, if bitrate_kbps < 1200 { 35_000 } else { 0 });
+                            let _ = q.update_network_metrics(
+                                50,
+                                if bitrate_kbps < 1200 { 35_000 } else { 0 },
+                            );
                         }
                     }
                     WireMessage::Diagnostics(DiagnosticsMessage::Ping { seq, sent_at_ms }) => {
@@ -2033,42 +2085,6 @@ impl AppRuntime {
                             .map(|s| s.guard.permissions)
                             .unwrap_or_else(SessionPermissions::view_only);
                         let _ = write_clipboard_text(&text, &perms);
-                    }
-                    WireMessage::Handshake(HandshakeMessage::AuthResponse { method, credential }) => {
-                        let valid = match (method, credential) {
-                            (
-                                AuthMethod::TemporaryPassword,
-                                AuthCredential::Password { secret },
-                            ) => {
-                                let g = rt.inner.read().await;
-                                g.temp_password.verify(&secret, now_ms()).unwrap_or(false)
-                            }
-                            (
-                                AuthMethod::UnattendedPassword,
-                                AuthCredential::Password { secret },
-                            ) => {
-                                let g = rt.inner.read().await;
-                                g.settings
-                                    .unattended_password_hash
-                                    .as_deref()
-                                    .and_then(|h| PasswordManager::verify_password(&secret, h).ok())
-                                    .unwrap_or(false)
-                            }
-                            _ => false,
-                        };
-                        if !valid {
-                            let peer_key = rt
-                                .inner
-                                .read()
-                                .await
-                                .active_session
-                                .as_ref()
-                                .map(|s| s.peer_device_id.to_canonical_string())
-                                .unwrap_or_default();
-                            rt.inner.write().await.rate_limiter.record_failure(&peer_key, now_ms());
-                            let _ = rt.emergency_disconnect().await;
-                            break;
-                        }
                     }
                     WireMessage::Control(SessionControl::Terminate { .. }) => {
                         let _ = rt.emergency_disconnect().await;

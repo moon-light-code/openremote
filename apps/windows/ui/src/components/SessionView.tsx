@@ -176,8 +176,8 @@ export function SessionView({
         setResolutionLabel(`${frame.width}x${frame.height} LZ4`);
         const ctx = canvas.getContext("2d");
         if (ctx && raw.length === frame.width * frame.height * 4) {
-          const clamped = new Uint8ClampedArray(raw.buffer, raw.byteOffset, raw.byteLength);
-          const img = new ImageData(clamped, frame.width, frame.height);
+          const img = ctx.createImageData(frame.width, frame.height);
+          img.data.set(raw);
           ctx.putImageData(img, 0, 0);
         }
       }
