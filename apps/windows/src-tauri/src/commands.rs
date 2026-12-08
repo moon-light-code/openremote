@@ -28,9 +28,7 @@ pub async fn rotate_identity(
 }
 
 #[tauri::command]
-pub async fn start_hosting(
-    state: State<'_, Arc<AppRuntime>>,
-) -> Result<DashboardSnapshot, String> {
+pub async fn start_hosting(state: State<'_, Arc<AppRuntime>>) -> Result<DashboardSnapshot, String> {
     state.start_hosting().await
 }
 

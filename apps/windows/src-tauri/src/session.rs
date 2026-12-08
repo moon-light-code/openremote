@@ -443,7 +443,11 @@ impl AppRuntime {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
         {
-            set_unattended_password(&mut new_settings, new_settings.unattended_access_enabled, Some(pw))?;
+            set_unattended_password(
+                &mut new_settings,
+                new_settings.unattended_access_enabled,
+                Some(pw),
+            )?;
         } else if new_settings.unattended_access_enabled {
             set_unattended_password(&mut new_settings, true, None)?;
         }
@@ -475,14 +479,13 @@ impl AppRuntime {
                 return Err("Target device is in your Blocked Devices list".into());
             }
             let net_cfg = build_network_config(&g.settings);
-            let sig_url = remote_sig_url
-                .or_else(|| {
-                    if g.settings.signaling_url.trim().is_empty() {
-                        None
-                    } else {
-                        Some(g.settings.signaling_url.clone())
-                    }
-                });
+            let sig_url = remote_sig_url.or_else(|| {
+                if g.settings.signaling_url.trim().is_empty() {
+                    None
+                } else {
+                    Some(g.settings.signaling_url.clone())
+                }
+            });
             let sig_prof = sig_url.map(|ws_url| SignalingProfile {
                 name: "Peer Signaling".into(),
                 ws_url,
@@ -762,7 +765,8 @@ impl AppRuntime {
         let mut g = self.inner.write().await;
         if let Some(sess) = g.active_session.as_mut() {
             if sess.role == "host" {
-                sess.selected_monitor_id.store(monitor_id, Ordering::Relaxed);
+                sess.selected_monitor_id
+                    .store(monitor_id, Ordering::Relaxed);
             } else {
                 let seq = sess.next_seq();
                 let transport = Arc::clone(&sess.transport);
@@ -1095,15 +1099,15 @@ impl AppRuntime {
                 let now = now_ms();
                 let own_id = g.identity.device_id();
                 let mut updated = false;
-                while let Some(peer) =
-                    MdnsDiscoveryService::poll_resolved(&rx, &g.revocations, now)
+                while let Some(peer) = MdnsDiscoveryService::poll_resolved(&rx, &g.revocations, now)
                 {
                     if peer.announcement.device_id != own_id {
                         g.nearby_peers.insert(peer.announcement.device_id, peer);
                         updated = true;
                     }
                 }
-                g.nearby_peers.retain(|_, p| !p.announcement.is_expired(now));
+                g.nearby_peers
+                    .retain(|_, p| !p.announcement.is_expired(now));
                 if updated {
                     let snap = build_snapshot(&g);
                     emit_snapshot(&g, &snap);
@@ -1138,7 +1142,12 @@ impl AppRuntime {
             ) else {
                 return;
             };
-            (ann, g.settings.discovery_servers.clone(), port, g.settings.enable_mdns)
+            (
+                ann,
+                g.settings.discovery_servers.clone(),
+                port,
+                g.settings.enable_mdns,
+            )
         };
 
         if enable_mdns {
@@ -1264,7 +1273,11 @@ impl AppRuntime {
                     .map(|a| a.to_string())
                     .chain(p.announcement.direct_addrs.clone())
                     .collect();
-                return Ok((p.announcement.device_id, addrs, p.announcement.signaling_url.clone()));
+                return Ok((
+                    p.announcement.device_id,
+                    addrs,
+                    p.announcement.signaling_url.clone(),
+                ));
             }
             for prof in &servers {
                 if let Ok(client) = SelfHostedDiscoveryClient::new(prof) {
@@ -1496,7 +1509,12 @@ impl AppRuntime {
         let Ok(answer_desc) = RTCSessionDescription::answer(sdp) else {
             return;
         };
-        if pending.transport.set_remote_answer(answer_desc).await.is_err() {
+        if pending
+            .transport
+            .set_remote_answer(answer_desc)
+            .await
+            .is_err()
+        {
             return;
         }
 
@@ -1868,7 +1886,10 @@ impl AppRuntime {
                             ))
                             .await;
                     }
-                    WireMessage::Handshake(HandshakeMessage::AuthResponse { method, credential }) => {
+                    WireMessage::Handshake(HandshakeMessage::AuthResponse {
+                        method,
+                        credential,
+                    }) => {
                         let valid = match (method, credential) {
                             (
                                 AuthMethod::TemporaryPassword,
@@ -1899,7 +1920,11 @@ impl AppRuntime {
                                 .as_ref()
                                 .map(|s| s.peer_device_id.to_canonical_string())
                                 .unwrap_or_default();
-                            rt.inner.write().await.rate_limiter.record_failure(&peer_key, now_ms());
+                            rt.inner
+                                .write()
+                                .await
+                                .rate_limiter
+                                .record_failure(&peer_key, now_ms());
                             let _ = rt.emergency_disconnect().await;
                             break;
                         }

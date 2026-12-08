@@ -51,8 +51,13 @@ fn main() {
             app.manage(Arc::clone(&runtime));
 
             let open_item = MenuItem::with_id(app, "open", "Open OpenRemote", true, None::<&str>)?;
-            let host_item =
-                MenuItem::with_id(app, "toggle_host", "Start / Stop Hosting", true, None::<&str>)?;
+            let host_item = MenuItem::with_id(
+                app,
+                "toggle_host",
+                "Start / Stop Hosting",
+                true,
+                None::<&str>,
+            )?;
             let disconnect_item = MenuItem::with_id(
                 app,
                 "emergency_stop",
@@ -61,10 +66,8 @@ fn main() {
                 None::<&str>,
             )?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(
-                app,
-                &[&open_item, &host_item, &disconnect_item, &quit_item],
-            )?;
+            let menu =
+                Menu::with_items(app, &[&open_item, &host_item, &disconnect_item, &quit_item])?;
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)

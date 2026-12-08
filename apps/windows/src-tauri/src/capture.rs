@@ -27,8 +27,8 @@ impl DxgiDesktopDuplicator {
         use windows::Win32::Foundation::HMODULE;
         use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
         use windows::Win32::Graphics::Direct3D11::{
-            D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+            D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            D3D11_SDK_VERSION,
         };
         use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIOutput1};
 
@@ -53,8 +53,9 @@ impl DxgiDesktopDuplicator {
 
         let device = device.ok_or_else(|| "D3D11 device was null".to_string())?;
         let context = context.ok_or_else(|| "D3D11 context was null".to_string())?;
-        let dxgi_device: IDXGIDevice =
-            device.cast().map_err(|e| format!("IDXGIDevice cast: {e}"))?;
+        let dxgi_device: IDXGIDevice = device
+            .cast()
+            .map_err(|e| format!("IDXGIDevice cast: {e}"))?;
 
         // SAFETY: COM calls traverse adapter/output hierarchy on a valid D3D11 device.
         unsafe {
@@ -92,8 +93,7 @@ impl DxgiDesktopDuplicator {
         };
         use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
         use windows::Win32::Graphics::Dxgi::{
-            IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_WAIT_TIMEOUT,
-            DXGI_OUTDUPL_FRAME_INFO,
+            IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
         };
 
         struct FrameGuard<'a>(&'a IDXGIOutputDuplication);

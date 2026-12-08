@@ -147,12 +147,10 @@ impl WasapiLoopbackCapturer {
                     // AUDCLNT_BUFFERFLAGS_SILENT
                     out.resize(out.len() + sample_count, 0);
                 } else if self.is_float && self.bits_per_sample == 32 {
-                    let fslice =
-                        std::slice::from_raw_parts(data_ptr as *const f32, sample_count);
+                    let fslice = std::slice::from_raw_parts(data_ptr as *const f32, sample_count);
                     out.extend(pcm_f32_to_i16(fslice));
                 } else if self.bits_per_sample == 16 {
-                    let islice =
-                        std::slice::from_raw_parts(data_ptr as *const i16, sample_count);
+                    let islice = std::slice::from_raw_parts(data_ptr as *const i16, sample_count);
                     out.extend_from_slice(islice);
                 }
 
@@ -189,8 +187,7 @@ mod tests {
         assert!(encode_audio_packet(AudioQualityMode::BalancedAdpcm, 2, &silence).is_none());
 
         let tone: Vec<i16> = (0..480).map(|i| ((i * 500) % 20000) as i16).collect();
-        let (codec, pkt) =
-            encode_audio_packet(AudioQualityMode::BalancedAdpcm, 2, &tone).unwrap();
+        let (codec, pkt) = encode_audio_packet(AudioQualityMode::BalancedAdpcm, 2, &tone).unwrap();
         assert_eq!(codec, CodecKind::ImaAdpcm);
         assert!(!pkt.is_empty());
     }

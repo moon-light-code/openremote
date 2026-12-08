@@ -22,11 +22,12 @@ pub struct MfH264Encoder {
 impl MfH264Encoder {
     pub fn try_new(width: u32, height: u32, fps: u8, bitrate_kbps: u32) -> Result<Self, String> {
         use windows::Win32::Media::MediaFoundation::{
-            CLSID_CMSH264EncoderMFT, IMFMediaType, IMFTransform, MFCreateMediaType, MFStartup,
-            MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFMediaType_Video,
-            MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
-            MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-            MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE, MFSTARTUP_NOSOCKET, MF_VERSION,
+            CLSID_CMSH264EncoderMFT, IMFMediaType, IMFTransform, MFCreateMediaType,
+            MFMediaType_Video, MFStartup, MFVideoFormat_H264, MFVideoFormat_NV12,
+            MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+            MFT_MESSAGE_NOTIFY_START_OF_STREAM, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
+            MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE,
+            MF_MT_SUBTYPE, MF_VERSION,
         };
         use windows::Win32::System::Com::{
             CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -61,10 +62,7 @@ impl MfH264Encoder {
                 .SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps)
                 .map_err(|e| format!("SetUINT32 bitrate: {e}"))?;
             out_type
-                .SetUINT32(
-                    &MF_MT_INTERLACE_MODE,
-                    MFVideoInterlace_Progressive.0 as u32,
-                )
+                .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
                 .map_err(|e| format!("SetUINT32 interlace: {e}"))?;
             out_type
                 .SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | (h as u64))
@@ -87,10 +85,7 @@ impl MfH264Encoder {
                 .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)
                 .map_err(|e| format!("SetGUID sub NV12: {e}"))?;
             in_type
-                .SetUINT32(
-                    &MF_MT_INTERLACE_MODE,
-                    MFVideoInterlace_Progressive.0 as u32,
-                )
+                .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
                 .map_err(|e| format!("SetUINT32 interlace in: {e}"))?;
             in_type
                 .SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | (h as u64))
@@ -122,8 +117,8 @@ impl MfH264Encoder {
     pub fn encode_bgra(&mut self, bgra: &[u8]) -> Result<Option<(bool, Vec<u8>)>, String> {
         use std::mem::ManuallyDrop;
         use windows::Win32::Media::MediaFoundation::{
-            MFCreateMemoryBuffer, MFCreateSample, MF_E_TRANSFORM_NEED_MORE_INPUT,
-            MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+            MFCreateMemoryBuffer, MFCreateSample, MFT_OUTPUT_DATA_BUFFER,
+            MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MF_E_TRANSFORM_NEED_MORE_INPUT,
         };
 
         if !bgra_to_nv12(bgra, self.width, self.height, &mut self.nv12_scratch) {
@@ -178,8 +173,7 @@ impl MfH264Encoder {
                 let s = MFCreateSample().map_err(|e| format!("out MFCreateSample: {e}"))?;
                 let b = MFCreateMemoryBuffer(out_info.cbSize.max(512 * 1024))
                     .map_err(|e| format!("out MFCreateMemoryBuffer: {e}"))?;
-                s.AddBuffer(&b)
-                    .map_err(|e| format!("out AddBuffer: {e}"))?;
+                s.AddBuffer(&b).map_err(|e| format!("out AddBuffer: {e}"))?;
                 Some(s)
             } else {
                 None

@@ -134,10 +134,9 @@ pub fn load_device_store(data_dir: &Path) -> DeviceManagementStore {
 
 pub fn save_device_store(data_dir: &Path, store: &DeviceManagementStore) -> Result<(), String> {
     fs::create_dir_all(data_dir).map_err(|e| format!("create config dir failed: {e}"))?;
-    let json = serde_json::to_string_pretty(store)
-        .map_err(|e| format!("serialize device store: {e}"))?;
-    fs::write(data_dir.join("devices.json"), json)
-        .map_err(|e| format!("write devices failed: {e}"))
+    let json =
+        serde_json::to_string_pretty(store).map_err(|e| format!("serialize device store: {e}"))?;
+    fs::write(data_dir.join("devices.json"), json).map_err(|e| format!("write devices failed: {e}"))
 }
 
 pub fn set_unattended_password(
@@ -149,8 +148,8 @@ pub fn set_unattended_password(
         if pw.len() < 10 {
             return Err("Unattended access password must be at least 10 characters".into());
         }
-        let hashed = PasswordManager::hash_password(pw)
-            .map_err(|e| format!("Argon2id hash failed: {e}"))?;
+        let hashed =
+            PasswordManager::hash_password(pw).map_err(|e| format!("Argon2id hash failed: {e}"))?;
         settings.unattended_password_hash = Some(hashed);
     }
     if enabled && settings.unattended_password_hash.is_none() {

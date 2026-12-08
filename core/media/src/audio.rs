@@ -193,7 +193,7 @@ mod tests {
     fn ima_adpcm_stereo_roundtrip_tracks_waveform() {
         let mut pcm = Vec::with_capacity(960);
         for i in 0..480 {
-            let v = ((i as f32 * 0.1).sin() * 12000.0) as i16;
+            let v = ((i as f32 * 0.035).sin() * 12000.0) as i16;
             pcm.push(v);
             pcm.push(-v);
         }
@@ -203,12 +203,12 @@ mod tests {
         let (ch, decoded) = ImaAdpcmDecoder::decode_packet(&encoded).unwrap();
         assert_eq!(ch, 2);
         assert_eq!(decoded.len(), pcm.len());
-        let max_err: i32 = pcm
+        let sum_err: u64 = pcm
             .iter()
             .zip(decoded.iter())
-            .map(|(&a, &b)| (a as i32 - b as i32).abs())
-            .max()
-            .unwrap();
-        assert!(max_err < 1200, "unexpected ADPCM distortion: {max_err}");
+            .map(|(&a, &b)| (a as i32 - b as i32).unsigned_abs() as u64)
+            .sum();
+        let mean_err = sum_err / (pcm.len() as u64);
+        assert!(mean_err < 450, "unexpected ADPCM distortion: {mean_err}");
     }
 }

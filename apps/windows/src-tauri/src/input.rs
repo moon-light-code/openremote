@@ -154,7 +154,11 @@ pub fn inject_input_event(event: &InputEvent, perms: &SessionPermissions) -> Res
                     VK_LWIN,
                 );
             }
-            let mut flags = if *pressed { Default::default() } else { KEYEVENTF_KEYUP };
+            let mut flags = if *pressed {
+                Default::default()
+            } else {
+                KEYEVENTF_KEYUP
+            };
             if *key_code == 0 && *scan_code != 0 {
                 flags |= KEYEVENTF_SCANCODE;
             }
