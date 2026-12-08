@@ -172,6 +172,7 @@ export function App() {
         {tab === "session" && snapshot.active_session && (
           <SessionView
             session={snapshot.active_session}
+            downloadDir={snapshot.settings.download_dir}
             onEmergencyDisconnect={() => void runCmd(() => invoke("emergency_disconnect"))}
             onUpdatePermissions={(permissions: SessionPermissions) =>
               void runCmd(() => invoke("update_permissions", { permissions }))
@@ -197,6 +198,29 @@ export function App() {
                   nickname: snapshot.active_session?.peer_name ?? "Trusted Peer",
                 })
               )
+            }
+            onSendFilePath={(sourcePath) =>
+              void runCmd(() =>
+                invoke("send_file_path", {
+                  sourcePath,
+                  relativePath: null,
+                })
+              )
+            }
+            onSendFolderPath={(folderPath) =>
+              void runCmd(() => invoke("send_folder_path", { folderPath }))
+            }
+            onSendStagedFile={(relativePath, bytesB64) =>
+              void runCmd(() => invoke("send_staged_file", { relativePath, bytesB64 }))
+            }
+            onPauseTransfer={(transferId) =>
+              void runCmd(() => invoke("pause_file_transfer", { transferId }))
+            }
+            onResumeTransfer={(transferId) =>
+              void runCmd(() => invoke("resume_file_transfer", { transferId }))
+            }
+            onCancelTransfer={(transferId) =>
+              void runCmd(() => invoke("cancel_file_transfer", { transferId }))
             }
           />
         )}

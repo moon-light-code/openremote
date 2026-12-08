@@ -17,6 +17,7 @@ path = "src/bin/uniffi_bindgen.rs"
 [dependencies]
 futures = "0.3"
 openremote-discovery = { path = "../../core/discovery" }
+openremote-file-transfer = { path = "../../core/file_transfer" }
 openremote-identity = { path = "../../core/identity" }
 openremote-media = { path = "../../core/media" }
 openremote-networking = { path = "../../core/networking" }

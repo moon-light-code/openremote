@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -10,6 +11,9 @@ use openremote_discovery::mdns::DiscoveredLanPeer;
 use openremote_discovery::{
     DeviceManagementStore, MdnsDiscoveryService, PeerAnnouncement, RecentSessionEntry,
     SelfHostedDiscoveryClient, SessionDirection, TrustedDevice, DEFAULT_RECORD_TTL_MS,
+};
+use openremote_file_transfer::{
+    collect_folder_entries, resolve_confined_path, FileTransferManager, TransferProgress,
 };
 use openremote_identity::{
     DeviceId, IdentityKeypair, NumericConnectionId, PublicIdentity, RevocationList,
@@ -23,8 +27,8 @@ use openremote_networking::{
 };
 use openremote_protocol::{
     AuthCredential, AuthMethod, AuthResult, ClipboardMessage, CodecKind, DiagnosticsMessage,
-    HandshakeMessage, InputEvent, MediaControl, MediaFrame, SessionControl, SessionPermissions,
-    SignalingPayload, TransportKind, WireEnvelope, WireMessage,
+    FileTransferMessage, HandshakeMessage, InputEvent, MediaControl, MediaFrame, SessionControl,
+    SessionPermissions, SignalingPayload, TransportKind, WireEnvelope, WireMessage,
 };
 use openremote_security::{
     respond_to_client_hello, AuthRateLimiter, HandshakeContext, PasswordManager, RateLimitConfig,
@@ -130,6 +134,7 @@ pub struct ActiveSessionView {
     pub quality_preset: String,
     pub audio_muted: bool,
     pub encoder_label: String,
+    pub transfers: Vec<TransferProgress>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -253,6 +258,8 @@ struct ActiveSessionController {
     stop_flag: Arc<AtomicBool>,
     seq_counter: Arc<AtomicU64>,
     encoder_label: String,
+    file_manager: Arc<Mutex<FileTransferManager>>,
+    transfers_cache: Arc<std::sync::Mutex<Vec<TransferProgress>>>,
 }
 
 impl ActiveSessionController {
@@ -654,6 +661,10 @@ impl AppRuntime {
                 stop_flag: Arc::clone(&stop_flag),
                 seq_counter: Arc::clone(&seq_counter),
                 encoder_label: "Media Foundation H.264 / LZ4".into(),
+                file_manager: Arc::new(Mutex::new(FileTransferManager::new(PathBuf::from(
+                    &g.settings.download_dir,
+                )))),
+                transfers_cache: Arc::new(std::sync::Mutex::new(Vec::new())),
             };
             g.active_session = Some(ctrl);
             (g.app_handle.clone(), g.settings.clone())
@@ -728,6 +739,7 @@ impl AppRuntime {
             });
             let _ = save_device_store(&app_data_dir(), &g.device_store);
         }
+        let _ = std::fs::remove_dir_all(app_data_dir().join("staging"));
         let g = self.inner.read().await;
         let snap = build_snapshot(&g);
         emit_snapshot(&g, &snap);
@@ -900,6 +912,316 @@ impl AppRuntime {
             }
         }
         Ok(text)
+    }
+
+    pub async fn send_file_path(
+        &self,
+        source_path: String,
+        relative_path: Option<String>,
+    ) -> Result<DashboardSnapshot, String> {
+        let src = PathBuf::from(source_path.trim());
+        let rel = relative_path.unwrap_or_else(|| {
+            src.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file.bin".into())
+        });
+        self.send_file_internal(&src, rel).await?;
+        let g = self.inner.read().await;
+        let snap = build_snapshot(&g);
+        emit_snapshot(&g, &snap);
+        Ok(snap)
+    }
+
+    pub async fn send_folder_path(&self, folder_path: String) -> Result<DashboardSnapshot, String> {
+        let entries = collect_folder_entries(Path::new(folder_path.trim()))
+            .map_err(|e| format!("Collect folder failed: {e}"))?;
+        for entry in entries {
+            self.send_file_internal(&entry.absolute_path, entry.relative_posix_path)
+                .await?;
+        }
+        let g = self.inner.read().await;
+        let snap = build_snapshot(&g);
+        emit_snapshot(&g, &snap);
+        Ok(snap)
+    }
+
+    pub async fn send_staged_file(
+        &self,
+        relative_path: String,
+        bytes_b64: String,
+    ) -> Result<DashboardSnapshot, String> {
+        let bytes = B64
+            .decode(bytes_b64.as_bytes())
+            .map_err(|e| format!("Invalid staged file base64: {e}"))?;
+        let staging_dir = app_data_dir().join("staging").join(now_ms().to_string());
+        let staged_path = resolve_confined_path(&staging_dir, &relative_path)
+            .map_err(|e| format!("Invalid staged filename: {e}"))?;
+        if let Some(parent) = staged_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("Create staging dir: {e}"))?;
+        }
+        std::fs::write(&staged_path, &bytes).map_err(|e| format!("Write staged file: {e}"))?;
+        self.send_file_internal(&staged_path, relative_path).await?;
+        let g = self.inner.read().await;
+        let snap = build_snapshot(&g);
+        emit_snapshot(&g, &snap);
+        Ok(snap)
+    }
+
+    async fn send_file_internal(
+        &self,
+        abs_path: &Path,
+        relative_path: String,
+    ) -> Result<(), String> {
+        let (transport, seq, perms, fm, tcache) = self.active_transfer_handles().await?;
+        let offer = {
+            let mut lock = fm.lock().await;
+            let (_, msg) = lock
+                .prepare_send(abs_path, relative_path, &perms)
+                .map_err(|e| format!("Prepare file offer failed: {e}"))?;
+            if let Ok(mut c) = tcache.lock() {
+                *c = lock.progress_list();
+            }
+            msg
+        };
+        transport
+            .send_encrypted(&WireEnvelope::new(seq, WireMessage::FileTransfer(offer)))
+            .await
+            .map_err(|e| format!("Send file offer failed: {e}"))
+    }
+
+    pub async fn pause_file_transfer(&self, transfer_id: u64) -> Result<DashboardSnapshot, String> {
+        let (transport, seq, _perms, fm, tcache) = self.active_transfer_handles().await?;
+        let msg = {
+            let mut lock = fm.lock().await;
+            let msg = lock
+                .pause_local(transfer_id)
+                .map_err(|e| format!("Pause transfer failed: {e}"))?;
+            if let Ok(mut c) = tcache.lock() {
+                *c = lock.progress_list();
+            }
+            msg
+        };
+        let _ = transport
+            .send_encrypted(&WireEnvelope::new(seq, WireMessage::FileTransfer(msg)))
+            .await;
+        let g = self.inner.read().await;
+        let snap = build_snapshot(&g);
+        emit_snapshot(&g, &snap);
+        Ok(snap)
+    }
+
+    pub async fn resume_file_transfer(
+        self: &Arc<Self>,
+        transfer_id: u64,
+    ) -> Result<DashboardSnapshot, String> {
+        let (transport, seq_counter, perms, fm, tcache) = {
+            let g = self.inner.read().await;
+            let sess = g
+                .active_session
+                .as_ref()
+                .ok_or_else(|| "No active remote session".to_string())?;
+            (
+                Arc::clone(&sess.transport),
+                Arc::clone(&sess.seq_counter),
+                sess.guard.permissions,
+                Arc::clone(&sess.file_manager),
+                Arc::clone(&sess.transfers_cache),
+            )
+        };
+        if !perms.file_transfer {
+            return Err("File transfer permission is disabled in this session".into());
+        }
+        let (msg, is_active_outbound) = {
+            let mut lock = fm.lock().await;
+            let msg = lock
+                .resume_local(transfer_id)
+                .map_err(|e| format!("Resume transfer failed: {e}"))?;
+            let active_out = lock.active_outbound_ids().contains(&transfer_id);
+            if let Ok(mut c) = tcache.lock() {
+                *c = lock.progress_list();
+            }
+            (msg, active_out)
+        };
+        let _ = transport
+            .send_encrypted(&WireEnvelope::new(
+                seq_counter.fetch_add(1, Ordering::Relaxed),
+                WireMessage::FileTransfer(msg),
+            ))
+            .await;
+        if is_active_outbound {
+            self.spawn_outbound_transfer_pump(
+                Arc::clone(&transport),
+                Arc::clone(&seq_counter),
+                transfer_id,
+            );
+        }
+        let g = self.inner.read().await;
+        let snap = build_snapshot(&g);
+        emit_snapshot(&g, &snap);
+        Ok(snap)
+    }
+
+    pub async fn cancel_file_transfer(
+        &self,
+        transfer_id: u64,
+    ) -> Result<DashboardSnapshot, String> {
+        let (transport, seq, _perms, fm, tcache) = self.active_transfer_handles().await?;
+        let msg = {
+            let mut lock = fm.lock().await;
+            let msg = lock
+                .cancel_local(transfer_id, "Cancelled by user".into())
+                .map_err(|e| format!("Cancel transfer failed: {e}"))?;
+            if let Ok(mut c) = tcache.lock() {
+                *c = lock.progress_list();
+            }
+            msg
+        };
+        let _ = transport
+            .send_encrypted(&WireEnvelope::new(seq, WireMessage::FileTransfer(msg)))
+            .await;
+        let g = self.inner.read().await;
+        let snap = build_snapshot(&g);
+        emit_snapshot(&g, &snap);
+        Ok(snap)
+    }
+
+    #[allow(clippy::type_complexity)]
+    async fn active_transfer_handles(
+        &self,
+    ) -> Result<
+        (
+            Arc<PeerSessionTransport>,
+            u64,
+            SessionPermissions,
+            Arc<Mutex<FileTransferManager>>,
+            Arc<std::sync::Mutex<Vec<TransferProgress>>>,
+        ),
+        String,
+    > {
+        let g = self.inner.read().await;
+        let sess = g
+            .active_session
+            .as_ref()
+            .ok_or_else(|| "No active remote session".to_string())?;
+        Ok((
+            Arc::clone(&sess.transport),
+            sess.next_seq(),
+            sess.guard.permissions,
+            Arc::clone(&sess.file_manager),
+            Arc::clone(&sess.transfers_cache),
+        ))
+    }
+
+    fn spawn_outbound_transfer_pump(
+        self: &Arc<Self>,
+        transport: Arc<PeerSessionTransport>,
+        seq_counter: Arc<AtomicU64>,
+        transfer_id: u64,
+    ) {
+        let rt = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut chunks_sent = 0usize;
+            loop {
+                let (perms, fm, tcache) = {
+                    let g = rt.inner.read().await;
+                    let Some(sess) = g.active_session.as_ref() else {
+                        break;
+                    };
+                    (
+                        sess.guard.permissions,
+                        Arc::clone(&sess.file_manager),
+                        Arc::clone(&sess.transfers_cache),
+                    )
+                };
+                let next_chunk = {
+                    let mut lock = fm.lock().await;
+                    let res = lock.next_outbound_chunk(transfer_id, &perms);
+                    if let Ok(mut c) = tcache.lock() {
+                        *c = lock.progress_list();
+                    }
+                    res
+                };
+                match next_chunk {
+                    Ok(Some(chunk)) => {
+                        let seq = seq_counter.fetch_add(1, Ordering::Relaxed);
+                        let env = WireEnvelope::new(seq, WireMessage::FileTransfer(chunk));
+                        if transport.send_encrypted(&env).await.is_err() {
+                            break;
+                        }
+                        chunks_sent += 1;
+                        if chunks_sent.is_multiple_of(8) {
+                            let g = rt.inner.read().await;
+                            emit_snapshot(&g, &build_snapshot(&g));
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                    _ => break,
+                }
+            }
+            let g = rt.inner.read().await;
+            emit_snapshot(&g, &build_snapshot(&g));
+        });
+    }
+
+    async fn handle_wire_file_transfer(
+        self: &Arc<Self>,
+        transport: &Arc<PeerSessionTransport>,
+        seq_counter: &Arc<AtomicU64>,
+        ft: FileTransferMessage,
+    ) {
+        let (perms, fm, tcache) = {
+            let g = self.inner.read().await;
+            let Some(sess) = g.active_session.as_ref() else {
+                return;
+            };
+            (
+                sess.guard.permissions,
+                Arc::clone(&sess.file_manager),
+                Arc::clone(&sess.transfers_cache),
+            )
+        };
+        let resume_id = match &ft {
+            FileTransferMessage::Accept { transfer_id, .. }
+            | FileTransferMessage::Resume { transfer_id, .. } => Some(*transfer_id),
+            _ => None,
+        };
+        let (reply, should_pump) = {
+            let mut lock = fm.lock().await;
+            let reply = lock.handle_message(ft, &perms);
+            let pump = resume_id
+                .filter(|id| lock.active_outbound_ids().contains(id))
+                .is_some();
+            if let Ok(mut c) = tcache.lock() {
+                *c = lock.progress_list();
+            }
+            (reply, pump)
+        };
+        match reply {
+            Ok(Some(resp)) => {
+                let _ = transport
+                    .send_encrypted(&WireEnvelope::new(
+                        seq_counter.fetch_add(1, Ordering::Relaxed),
+                        WireMessage::FileTransfer(resp),
+                    ))
+                    .await;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let mut g = self.inner.write().await;
+                g.last_error = Some(format!("File transfer error: {e}"));
+                emit_snapshot(&g, &build_snapshot(&g));
+                return;
+            }
+        }
+        if let Some(tid) = resume_id.filter(|_| should_pump) {
+            self.spawn_outbound_transfer_pump(
+                Arc::clone(transport),
+                Arc::clone(seq_counter),
+                tid,
+            );
+        }
+        let g = self.inner.read().await;
+        emit_snapshot(&g, &build_snapshot(&g));
     }
 
     pub async fn block_device(
@@ -1586,6 +1908,10 @@ impl AppRuntime {
                 stop_flag: Arc::clone(&stop_flag),
                 seq_counter: Arc::clone(&seq_counter),
                 encoder_label: "WebCodecs H.264 / LZ4".into(),
+                file_manager: Arc::new(Mutex::new(FileTransferManager::new(PathBuf::from(
+                    &g.settings.download_dir,
+                )))),
+                transfers_cache: Arc::new(std::sync::Mutex::new(Vec::new())),
             });
             (g.app_handle.clone(), preset)
         };
@@ -1870,6 +2196,9 @@ impl AppRuntime {
                             .unwrap_or_else(SessionPermissions::view_only);
                         let _ = write_clipboard_text(&text, &perms);
                     }
+                    WireMessage::FileTransfer(ft) => {
+                        rt.handle_wire_file_transfer(&t_rx, &seq_rx, ft).await;
+                    }
                     WireMessage::MediaControl(MediaControl::SelectMonitor { monitor_id }) => {
                         mon_ctrl.store(monitor_id, Ordering::Relaxed);
                     }
@@ -2123,6 +2452,9 @@ impl AppRuntime {
                             .unwrap_or_else(SessionPermissions::view_only);
                         let _ = write_clipboard_text(&text, &perms);
                     }
+                    WireMessage::FileTransfer(ft) => {
+                        rt.handle_wire_file_transfer(&transport, &seq_counter, ft).await;
+                    }
                     WireMessage::Control(SessionControl::Terminate { .. }) => {
                         let _ = rt.emergency_disconnect().await;
                         break;
@@ -2251,6 +2583,11 @@ fn build_snapshot(g: &RuntimeInner) -> DashboardSnapshot {
             quality_preset: s.quality_preset.clone(),
             audio_muted: s.audio_muted.load(Ordering::Relaxed),
             encoder_label: s.encoder_label.clone(),
+            transfers: s
+                .transfers_cache
+                .lock()
+                .map(|v| v.clone())
+                .unwrap_or_default(),
         }),
         settings: g.settings.clone(),
         service_install_command: windows_service_install_command(&exe_str),

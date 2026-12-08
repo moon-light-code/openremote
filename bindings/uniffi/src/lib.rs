@@ -10,6 +10,7 @@ use openremote_discovery::{
     DeviceManagementStore, MdnsDiscoveryService, PeerAnnouncement, PlatformKind,
     SelfHostedDiscoveryClient, DEFAULT_RECORD_TTL_MS,
 };
+use openremote_file_transfer::{FileTransferManager, TransferProgress};
 use openremote_identity::{
     load_sealed_envelope, save_sealed_envelope, DeviceId, ExternalHardwareSealer,
     ExternalSealerKeyStore, IdentityError, IdentityKeypair, KeyStore, NumericConnectionId,
@@ -22,8 +23,8 @@ use openremote_networking::{
 };
 use openremote_protocol::{
     AuthCredential, AuthMethod, AuthResult, ClipboardMessage, CodecKind, DiagnosticsMessage,
-    HandshakeMessage, InputEvent, MediaFrame, SessionControl, SessionPermissions, SignalingPayload,
-    TransportKind, WireEnvelope, WireMessage,
+    FileTransferMessage, HandshakeMessage, InputEvent, MediaFrame, SessionControl,
+    SessionPermissions, SignalingPayload, TransportKind, WireEnvelope, WireMessage,
 };
 use openremote_security::{
     respond_to_client_hello, AuthRateLimiter, HandshakeContext, PasswordManager, RateLimitConfig,
@@ -128,6 +129,8 @@ pub struct AndroidAppSettings {
     pub unattended_access_enabled: bool,
     pub unattended_password_hash: Option<String>,
     pub audio_enabled: bool,
+    #[serde(default)]
+    pub download_dir: String,
 }
 
 impl Default for AndroidAppSettings {
@@ -143,6 +146,7 @@ impl Default for AndroidAppSettings {
             unattended_access_enabled: false,
             unattended_password_hash: None,
             audio_enabled: true,
+            download_dir: String::new(),
         }
     }
 }
@@ -212,6 +216,8 @@ struct ActiveSession {
     signal: Arc<SignalSender>,
     stop_flag: Arc<AtomicBool>,
     seq_counter: Arc<AtomicU64>,
+    file_manager: Arc<tokio::sync::Mutex<FileTransferManager>>,
+    transfers_cache: Arc<std::sync::Mutex<Vec<TransferProgress>>>,
 }
 
 struct NodeInner {
@@ -283,6 +289,7 @@ struct SessionDto {
     relayed: bool,
     rtt_ms: u32,
     permissions: SessionPermissions,
+    transfers: Vec<TransferProgress>,
 }
 
 #[derive(uniffi::Object)]
@@ -745,6 +752,10 @@ impl OpenRemoteAndroidNode {
                     signal: Arc::clone(&pending.signal),
                     stop_flag: Arc::clone(&stop_flag),
                     seq_counter: Arc::clone(&seq_counter),
+                    file_manager: Arc::new(tokio::sync::Mutex::new(FileTransferManager::new(
+                        effective_download_dir(&g),
+                    ))),
+                    transfers_cache: Arc::new(std::sync::Mutex::new(Vec::new())),
                 });
                 emit_state(&g);
             }
@@ -935,6 +946,160 @@ impl OpenRemoteAndroidNode {
                     ))
                     .await;
             }
+            emit_state(&g);
+            Ok(())
+        })
+    }
+
+    pub fn send_file(&self, local_path: String, relative_name: String) -> Result<u64, FfiError> {
+        self.runtime.block_on(async {
+            let (transport, seq, perms, fm, tcache) = {
+                let g = self.inner.read().await;
+                let sess = g
+                    .active_session
+                    .as_ref()
+                    .ok_or_else(|| FfiError::msg("No active session"))?;
+                (
+                    Arc::clone(&sess.transport),
+                    sess.seq_counter.fetch_add(1, Ordering::Relaxed),
+                    sess.guard.permissions,
+                    Arc::clone(&sess.file_manager),
+                    Arc::clone(&sess.transfers_cache),
+                )
+            };
+            let (id, offer) = {
+                let mut lock = fm.lock().await;
+                let pair = lock
+                    .prepare_send(PathBuf::from(&local_path).as_path(), relative_name, &perms)
+                    .map_err(|e| FfiError::msg(e.to_string()))?;
+                if let Ok(mut c) = tcache.lock() {
+                    *c = lock.progress_list();
+                }
+                pair
+            };
+            transport
+                .send_encrypted(&WireEnvelope::new(seq, WireMessage::FileTransfer(offer)))
+                .await
+                .map_err(|e| FfiError::msg(e.to_string()))?;
+            let g = self.inner.read().await;
+            emit_state(&g);
+            Ok(id)
+        })
+    }
+
+    pub fn pause_transfer(&self, transfer_id: u64) -> Result<(), FfiError> {
+        self.runtime.block_on(async {
+            let (transport, seq, fm, tcache) = {
+                let g = self.inner.read().await;
+                let sess = g
+                    .active_session
+                    .as_ref()
+                    .ok_or_else(|| FfiError::msg("No active session"))?;
+                (
+                    Arc::clone(&sess.transport),
+                    sess.seq_counter.fetch_add(1, Ordering::Relaxed),
+                    Arc::clone(&sess.file_manager),
+                    Arc::clone(&sess.transfers_cache),
+                )
+            };
+            let msg = {
+                let mut lock = fm.lock().await;
+                let m = lock
+                    .pause_local(transfer_id)
+                    .map_err(|e| FfiError::msg(e.to_string()))?;
+                if let Ok(mut c) = tcache.lock() {
+                    *c = lock.progress_list();
+                }
+                m
+            };
+            let _ = transport
+                .send_encrypted(&WireEnvelope::new(seq, WireMessage::FileTransfer(msg)))
+                .await;
+            let g = self.inner.read().await;
+            emit_state(&g);
+            Ok(())
+        })
+    }
+
+    pub fn resume_transfer(&self, transfer_id: u64) -> Result<(), FfiError> {
+        self.runtime.block_on(async {
+            let (transport, seq_counter, perms, fm, tcache) = {
+                let g = self.inner.read().await;
+                let sess = g
+                    .active_session
+                    .as_ref()
+                    .ok_or_else(|| FfiError::msg("No active session"))?;
+                (
+                    Arc::clone(&sess.transport),
+                    Arc::clone(&sess.seq_counter),
+                    sess.guard.permissions,
+                    Arc::clone(&sess.file_manager),
+                    Arc::clone(&sess.transfers_cache),
+                )
+            };
+            if !perms.file_transfer {
+                return Err(FfiError::msg("File transfer permission disabled"));
+            }
+            let (msg, is_active_outbound) = {
+                let mut lock = fm.lock().await;
+                let m = lock
+                    .resume_local(transfer_id)
+                    .map_err(|e| FfiError::msg(e.to_string()))?;
+                let active_out = lock.active_outbound_ids().contains(&transfer_id);
+                if let Ok(mut c) = tcache.lock() {
+                    *c = lock.progress_list();
+                }
+                (m, active_out)
+            };
+            let _ = transport
+                .send_encrypted(&WireEnvelope::new(
+                    seq_counter.fetch_add(1, Ordering::Relaxed),
+                    WireMessage::FileTransfer(msg),
+                ))
+                .await;
+            if is_active_outbound {
+                Self::spawn_outbound_transfer_pump(
+                    Arc::clone(&self.inner),
+                    Arc::clone(&transport),
+                    Arc::clone(&seq_counter),
+                    transfer_id,
+                );
+            }
+            let g = self.inner.read().await;
+            emit_state(&g);
+            Ok(())
+        })
+    }
+
+    pub fn cancel_transfer(&self, transfer_id: u64) -> Result<(), FfiError> {
+        self.runtime.block_on(async {
+            let (transport, seq, fm, tcache) = {
+                let g = self.inner.read().await;
+                let sess = g
+                    .active_session
+                    .as_ref()
+                    .ok_or_else(|| FfiError::msg("No active session"))?;
+                (
+                    Arc::clone(&sess.transport),
+                    sess.seq_counter.fetch_add(1, Ordering::Relaxed),
+                    Arc::clone(&sess.file_manager),
+                    Arc::clone(&sess.transfers_cache),
+                )
+            };
+            let msg = {
+                let mut lock = fm.lock().await;
+                let m = lock
+                    .cancel_local(transfer_id, "Cancelled by Android user".into())
+                    .map_err(|e| FfiError::msg(e.to_string()))?;
+                if let Ok(mut c) = tcache.lock() {
+                    *c = lock.progress_list();
+                }
+                m
+            };
+            let _ = transport
+                .send_encrypted(&WireEnvelope::new(seq, WireMessage::FileTransfer(msg)))
+                .await;
+            let g = self.inner.read().await;
             emit_state(&g);
             Ok(())
         })
@@ -1318,6 +1483,10 @@ impl OpenRemoteAndroidNode {
                         signal: Arc::clone(&pending.signal),
                         stop_flag: Arc::clone(&stop_flag),
                         seq_counter: Arc::clone(&seq_counter),
+                        file_manager: Arc::new(tokio::sync::Mutex::new(FileTransferManager::new(
+                            effective_download_dir(&g),
+                        ))),
+                        transfers_cache: Arc::new(std::sync::Mutex::new(Vec::new())),
                     });
                     emit_state(&g);
                 }
@@ -1556,6 +1725,10 @@ impl OpenRemoteAndroidNode {
                             g.callbacks.on_clipboard_text(text);
                         }
                     }
+                    WireMessage::FileTransfer(ft) => {
+                        Self::handle_wire_file_transfer(&inner, &transport, &seq_counter, ft)
+                            .await;
+                    }
                     WireMessage::Diagnostics(DiagnosticsMessage::Ping { seq, sent_at_ms }) => {
                         let _ = transport
                             .send_encrypted(&WireEnvelope::new(
@@ -1625,6 +1798,115 @@ impl OpenRemoteAndroidNode {
             }
         });
     }
+
+    fn spawn_outbound_transfer_pump(
+        inner: Arc<RwLock<NodeInner>>,
+        transport: Arc<PeerSessionTransport>,
+        seq_counter: Arc<AtomicU64>,
+        transfer_id: u64,
+    ) {
+        tokio::spawn(async move {
+            let mut sent = 0usize;
+            loop {
+                let (perms, fm, tcache) = {
+                    let g = inner.read().await;
+                    let Some(sess) = g.active_session.as_ref() else {
+                        break;
+                    };
+                    (
+                        sess.guard.permissions,
+                        Arc::clone(&sess.file_manager),
+                        Arc::clone(&sess.transfers_cache),
+                    )
+                };
+                let next_chunk = {
+                    let mut lock = fm.lock().await;
+                    let res = lock.next_outbound_chunk(transfer_id, &perms);
+                    if let Ok(mut c) = tcache.lock() {
+                        *c = lock.progress_list();
+                    }
+                    res
+                };
+                match next_chunk {
+                    Ok(Some(chunk)) => {
+                        let seq = seq_counter.fetch_add(1, Ordering::Relaxed);
+                        let env = WireEnvelope::new(seq, WireMessage::FileTransfer(chunk));
+                        if transport.send_encrypted(&env).await.is_err() {
+                            break;
+                        }
+                        sent += 1;
+                        if sent.is_multiple_of(8) {
+                            emit_state(&*inner.read().await);
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                    _ => break,
+                }
+            }
+            emit_state(&*inner.read().await);
+        });
+    }
+
+    async fn handle_wire_file_transfer(
+        inner: &Arc<RwLock<NodeInner>>,
+        transport: &Arc<PeerSessionTransport>,
+        seq_counter: &Arc<AtomicU64>,
+        ft: FileTransferMessage,
+    ) {
+        let (perms, fm, tcache) = {
+            let g = inner.read().await;
+            let Some(sess) = g.active_session.as_ref() else {
+                return;
+            };
+            (
+                sess.guard.permissions,
+                Arc::clone(&sess.file_manager),
+                Arc::clone(&sess.transfers_cache),
+            )
+        };
+        let resume_id = match &ft {
+            FileTransferMessage::Accept { transfer_id, .. }
+            | FileTransferMessage::Resume { transfer_id, .. } => Some(*transfer_id),
+            _ => None,
+        };
+        let (reply, should_pump) = {
+            let mut lock = fm.lock().await;
+            let reply = lock.handle_message(ft, &perms);
+            let pump = resume_id
+                .filter(|id| lock.active_outbound_ids().contains(id))
+                .is_some();
+            if let Ok(mut c) = tcache.lock() {
+                *c = lock.progress_list();
+            }
+            (reply, pump)
+        };
+        match reply {
+            Ok(Some(resp)) => {
+                let _ = transport
+                    .send_encrypted(&WireEnvelope::new(
+                        seq_counter.fetch_add(1, Ordering::Relaxed),
+                        WireMessage::FileTransfer(resp),
+                    ))
+                    .await;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let mut g = inner.write().await;
+                g.last_error = Some(format!("File transfer error: {e}"));
+                emit_state(&g);
+                return;
+            }
+        }
+        if let Some(tid) = resume_id.filter(|_| should_pump) {
+            Self::spawn_outbound_transfer_pump(
+                Arc::clone(inner),
+                Arc::clone(transport),
+                Arc::clone(seq_counter),
+                tid,
+            );
+        }
+        emit_state(&*inner.read().await);
+    }
 }
 
 fn build_net_cfg(s: &AndroidAppSettings) -> NetworkConfig {
@@ -1643,6 +1925,15 @@ async fn wait_dc_open(transport: &PeerSessionTransport) {
         if rx.changed().await.is_err() {
             break;
         }
+    }
+}
+
+fn effective_download_dir(g: &NodeInner) -> PathBuf {
+    let trimmed = g.settings.download_dir.trim();
+    if trimmed.is_empty() {
+        g.data_dir.join("downloads")
+    } else {
+        PathBuf::from(trimmed)
     }
 }
 
@@ -1693,6 +1984,11 @@ fn snapshot_json_inner(g: &NodeInner) -> String {
             relayed: s.relayed,
             rtt_ms: s.rtt_ms,
             permissions: s.guard.permissions,
+            transfers: s
+                .transfers_cache
+                .lock()
+                .map(|v| v.clone())
+                .unwrap_or_default(),
         }),
         settings: g.settings.clone(),
         last_error: g.last_error.clone(),

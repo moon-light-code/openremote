@@ -8,6 +8,7 @@ members = [
     "core/signaling",
     "core/media",
     "core/networking",
+    "core/file_transfer",
     "infrastructure/discovery-server",
     "infrastructure/signaling-server",
     "infrastructure/bootstrap-node",
@@ -51,6 +52,7 @@ libp2p = { version = "0.55", features = [
 lz4_flex = "0.11"
 mdns-sd = "0.13"
 openremote-discovery = { path = "core/discovery" }
+openremote-file-transfer = { path = "core/file_transfer" }
 openremote-identity = { path = "core/identity" }
 openremote-protocol = { path = "core/protocol" }
 openremote-security = { path = "core/security" }

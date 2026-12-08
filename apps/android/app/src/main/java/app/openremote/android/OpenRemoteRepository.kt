@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -18,6 +20,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.openremote_core_ffi.AndroidNodeCallbacks
 import uniffi.openremote_core_ffi.OpenRemoteAndroidNode
+import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
@@ -68,6 +72,16 @@ data class PendingIncomingItem(
     val requestedPermissions: AndroidPermissionsState
 )
 
+data class AndroidTransferItem(
+    val transferId: Long,
+    val direction: String,
+    val relativePath: String,
+    val bytesTransferred: Long,
+    val totalBytes: Long,
+    val state: String,
+    val verified: Boolean
+)
+
 data class ActiveSessionItem(
     val role: String,
     val peerDeviceId: String,
@@ -76,7 +90,8 @@ data class ActiveSessionItem(
     val transportLabel: String,
     val relayed: Boolean,
     val rttMs: Int,
-    val permissions: AndroidPermissionsState
+    val permissions: AndroidPermissionsState,
+    val transfers: List<AndroidTransferItem> = emptyList()
 )
 
 data class AndroidSettingsState(
@@ -250,7 +265,48 @@ class OpenRemoteRepository(private val context: Context) {
         context.stopService(Intent(context, ScreenShareService::class.java))
         runBg {
             node?.emergencyDisconnect()
+            File(context.cacheDir, "outbound").deleteRecursively()
         }
+    }
+
+    fun sendFileFromUri(uri: Uri) = runBg {
+        var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "shared_file.bin"
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val queried = c.getString(idx)
+                    if (!queried.isNullOrBlank()) {
+                        displayName = queried
+                    }
+                }
+            }
+        }
+        val safeName = displayName
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .ifBlank { "shared_file.bin" }
+        val outDir = File(context.cacheDir, "outbound/${System.currentTimeMillis()}")
+        outDir.mkdirs()
+        val stagedFile = File(outDir, safeName)
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(stagedFile).use { output ->
+                input.copyTo(output)
+            }
+        } ?: throw IllegalStateException("Unable to open selected document URI")
+        node?.sendFile(stagedFile.absolutePath, safeName)
+    }
+
+    fun pauseTransfer(transferId: Long) = runBg {
+        node?.pauseTransfer(transferId.toULong())
+    }
+
+    fun resumeTransfer(transferId: Long) = runBg {
+        node?.resumeTransfer(transferId.toULong())
+    }
+
+    fun cancelTransfer(transferId: Long) = runBg {
+        node?.cancelTransfer(transferId.toULong())
     }
 
     fun sendInputJson(json: String) {
@@ -447,6 +503,19 @@ class OpenRemoteRepository(private val context: Context) {
 
             val sessObj = obj.optJSONObject("active_session")
             val active = sessObj?.let {
+                val txArr = it.optJSONArray("transfers") ?: JSONArray()
+                val transfers = (0 until txArr.length()).map { idx ->
+                    val t = txArr.getJSONObject(idx)
+                    AndroidTransferItem(
+                        transferId = t.optLong("transfer_id", 0L),
+                        direction = t.optString("direction", "outbound"),
+                        relativePath = t.optString("relative_path", "file"),
+                        bytesTransferred = t.optLong("bytes_transferred", 0L),
+                        totalBytes = t.optLong("total_bytes", 0L),
+                        state = t.optString("state", "Active"),
+                        verified = t.optBoolean("verified", false)
+                    )
+                }
                 ActiveSessionItem(
                     role = it.getString("role"),
                     peerDeviceId = it.getString("peer_device_id"),
@@ -455,7 +524,8 @@ class OpenRemoteRepository(private val context: Context) {
                     transportLabel = it.getString("transport_label"),
                     relayed = it.getBoolean("relayed"),
                     rttMs = it.optInt("rtt_ms", 0),
-                    permissions = AndroidPermissionsState.fromJson(it.optJSONObject("permissions"))
+                    permissions = AndroidPermissionsState.fromJson(it.optJSONObject("permissions")),
+                    transfers = transfers
                 )
             }
 

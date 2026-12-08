@@ -70,6 +70,16 @@ export interface PendingIncomingView {
   requested_permissions: SessionPermissions;
 }
 
+export interface TransferProgress {
+  transfer_id: number;
+  direction: string;
+  relative_path: string;
+  bytes_transferred: number;
+  total_bytes: number;
+  state: "PendingOffer" | "Active" | "Paused" | "Completed" | "Cancelled" | "Failed";
+  verified: boolean;
+}
+
 export interface ActiveSessionView {
   session_id: string;
   role: string;
@@ -88,6 +98,7 @@ export interface ActiveSessionView {
   quality_preset: string;
   audio_muted: boolean;
   encoder_label: string;
+  transfers: TransferProgress[];
 }
 
 export interface DiscoveryServerProfile {

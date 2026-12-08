@@ -162,6 +162,12 @@ fn main() {
             commands::unblock_device,
             commands::remove_trusted_device,
             commands::trust_active_peer,
+            commands::send_file_path,
+            commands::send_folder_path,
+            commands::send_staged_file,
+            commands::pause_file_transfer,
+            commands::resume_file_transfer,
+            commands::cancel_file_transfer,
         ])
         .run(tauri::generate_context!())
         .expect("error running OpenRemote Windows desktop app");

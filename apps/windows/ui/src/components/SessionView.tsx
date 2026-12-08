@@ -9,6 +9,7 @@ import type {
 
 interface Props {
   session: ActiveSessionView;
+  downloadDir: string;
   onEmergencyDisconnect: () => void;
   onUpdatePermissions: (perms: SessionPermissions) => void;
   onSelectMonitor: (monitorId: number) => void;
@@ -17,6 +18,28 @@ interface Props {
   onSyncClipboard: () => void;
   onSendInput: (event: unknown) => void;
   onTrustPeer: () => void;
+  onSendFilePath: (sourcePath: string) => void;
+  onSendFolderPath: (folderPath: string) => void;
+  onSendStagedFile: (relativePath: string, bytesB64: string) => void;
+  onPauseTransfer: (transferId: number) => void;
+  onResumeTransfer: (transferId: number) => void;
+  onCancelTransfer: (transferId: number) => void;
+}
+
+function uint8ToB64(bytes: Uint8Array): string {
+  const chunk = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function b64ToUint8(b64: string): Uint8Array {
@@ -76,6 +99,7 @@ function mapDomKeyToVk(e: React.KeyboardEvent): number {
 
 export function SessionView({
   session,
+  downloadDir,
   onEmergencyDisconnect,
   onUpdatePermissions,
   onSelectMonitor,
@@ -84,14 +108,24 @@ export function SessionView({
   onSyncClipboard,
   onSendInput,
   onTrustPeer,
+  onSendFilePath,
+  onSendFolderPath,
+  onSendStagedFile,
+  onPauseTransfer,
+  onResumeTransfer,
+  onCancelTransfer,
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const filePickerRef = useRef<HTMLInputElement>(null);
+  const folderPickerRef = useRef<HTMLInputElement>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const nextPlayTimeRef = useRef<number>(0);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFiles, setShowFiles] = useState(false);
+  const [diskPathInput, setDiskPathInput] = useState("");
   const [resolutionLabel, setResolutionLabel] = useState("Waiting for video stream");
   const [fpsEstimate, setFpsEstimate] = useState(0);
 
@@ -320,6 +354,18 @@ export function SessionView({
     });
   };
 
+  const handlePickedFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      const rel = file.webkitRelativePath && file.webkitRelativePath.length > 0
+        ? file.webkitRelativePath
+        : file.name;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      onSendStagedFile(rel, uint8ToB64(buf));
+    }
+    setShowFiles(true);
+  };
+
   return (
     <div ref={stageRef} className="session-container">
       <div className="session-hud">
@@ -386,6 +432,14 @@ export function SessionView({
             Trust Device
           </button>
 
+          <button
+            type="button"
+            className="btn-secondary btn-xs"
+            onClick={() => setShowFiles((v) => !v)}
+          >
+            Files ({session.transfers.length})
+          </button>
+
           {session.role === "viewer" && (
             <button type="button" className="btn-secondary btn-xs" onClick={toggleFullscreen}>
               {isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
@@ -397,6 +451,154 @@ export function SessionView({
           </button>
         </div>
       </div>
+
+      {showFiles && (
+        <section className="card transfer-drawer" aria-label="Encrypted File Transfer">
+          <div className="transfer-header">
+            <div>
+              <strong>P2P Encrypted File Transfer (BLAKE3 Verified)</strong>
+              <div className="muted-text">
+                Downloads directory: <code className="mono">{downloadDir}</code>
+              </div>
+            </div>
+            <div className="transfer-actions">
+              <input
+                ref={filePickerRef}
+                type="file"
+                multiple
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  void handlePickedFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <input
+                ref={folderPickerRef}
+                type="file"
+                style={{ display: "none" }}
+                {...({ webkitdirectory: "" } as React.InputHTMLAttributes<HTMLInputElement>)}
+                onChange={(e) => {
+                  void handlePickedFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="btn-primary btn-xs"
+                disabled={!session.permissions.file_transfer}
+                onClick={() => filePickerRef.current?.click()}
+              >
+                Browse Files
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                disabled={!session.permissions.file_transfer}
+                onClick={() => folderPickerRef.current?.click()}
+              >
+                Browse Folder
+              </button>
+            </div>
+          </div>
+
+          <div className="transfer-path-row">
+            <input
+              type="text"
+              placeholder="Or enter local file / folder path for zero-copy streaming..."
+              value={diskPathInput}
+              disabled={!session.permissions.file_transfer}
+              onChange={(e) => setDiskPathInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn-secondary btn-xs"
+              disabled={!session.permissions.file_transfer || diskPathInput.trim().length === 0}
+              onClick={() => {
+                onSendFilePath(diskPathInput.trim());
+                setDiskPathInput("");
+              }}
+            >
+              Send File
+            </button>
+            <button
+              type="button"
+              className="btn-secondary btn-xs"
+              disabled={!session.permissions.file_transfer || diskPathInput.trim().length === 0}
+              onClick={() => {
+                onSendFolderPath(diskPathInput.trim());
+                setDiskPathInput("");
+              }}
+            >
+              Send Folder
+            </button>
+          </div>
+
+          {!session.permissions.file_transfer && (
+            <p className="muted-text">
+              File transfer is currently disabled by session permissions.
+            </p>
+          )}
+
+          {session.transfers.length === 0 ? (
+            <p className="muted-text">No active or recent transfers in this session.</p>
+          ) : (
+            <div className="transfer-list">
+              {session.transfers.map((t) => {
+                const pct = t.total_bytes > 0
+                  ? Math.min(100, Math.round((t.bytes_transferred * 100) / t.total_bytes))
+                  : t.state === "Completed"
+                    ? 100
+                    : 0;
+                return (
+                  <div key={t.transfer_id} className="transfer-item">
+                    <div className="transfer-item-main">
+                      <div>
+                        <span className="badge badge-ok">{t.direction}</span>{" "}
+                        <code className="mono">{t.relative_path}</code>
+                      </div>
+                      <div className="muted-text">
+                        {formatBytes(t.bytes_transferred)} / {formatBytes(t.total_bytes)} ({pct}%) ·{" "}
+                        {t.state}
+                        {t.verified ? " · BLAKE3 Verified" : ""}
+                      </div>
+                      <progress max={100} value={pct} className="transfer-progress" />
+                    </div>
+                    <div className="transfer-item-btns">
+                      {t.state === "Active" && (
+                        <button
+                          type="button"
+                          className="btn-secondary btn-xs"
+                          onClick={() => onPauseTransfer(t.transfer_id)}
+                        >
+                          Pause
+                        </button>
+                      )}
+                      {t.state === "Paused" && (
+                        <button
+                          type="button"
+                          className="btn-primary btn-xs"
+                          onClick={() => onResumeTransfer(t.transfer_id)}
+                        >
+                          Resume
+                        </button>
+                      )}
+                      {(t.state === "Active" || t.state === "Paused" || t.state === "PendingOffer") && (
+                        <button
+                          type="button"
+                          className="btn-danger btn-xs"
+                          onClick={() => onCancelTransfer(t.transfer_id)}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {session.role === "host" ? (
         <div className="host-active-banner card">

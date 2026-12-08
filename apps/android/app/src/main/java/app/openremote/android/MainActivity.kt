@@ -39,6 +39,14 @@ class MainActivity : ComponentActivity() {
         requestScreenCaptureAndHost()
     }
 
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            repo.sendFileFromUri(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         repo = (application as OpenRemoteApp).repository
@@ -64,6 +72,10 @@ class MainActivity : ComponentActivity() {
                     onAttachSurface = { surface -> repo.attachDecoderSurface(surface) },
                     onSendInputJson = { json -> repo.sendInputJson(json) },
                     onPushClipboard = { repo.pushForegroundClipboard() },
+                    onPickAndSendFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                    onPauseTransfer = { id -> repo.pauseTransfer(id) },
+                    onResumeTransfer = { id -> repo.resumeTransfer(id) },
+                    onCancelTransfer = { id -> repo.cancelTransfer(id) },
                     onToggleAudioMuted = { repo.toggleAudioMuted() },
                     onToggleTheme = { repo.toggleTheme() },
                     onOpenAccessibilitySettings = {

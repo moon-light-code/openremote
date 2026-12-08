@@ -162,3 +162,53 @@ pub async fn trust_active_peer(
 ) -> Result<DashboardSnapshot, String> {
     state.trust_active_peer(nickname).await
 }
+
+#[tauri::command]
+pub async fn send_file_path(
+    state: State<'_, Arc<AppRuntime>>,
+    source_path: String,
+    relative_path: Option<String>,
+) -> Result<DashboardSnapshot, String> {
+    state.send_file_path(source_path, relative_path).await
+}
+
+#[tauri::command]
+pub async fn send_folder_path(
+    state: State<'_, Arc<AppRuntime>>,
+    folder_path: String,
+) -> Result<DashboardSnapshot, String> {
+    state.send_folder_path(folder_path).await
+}
+
+#[tauri::command]
+pub async fn send_staged_file(
+    state: State<'_, Arc<AppRuntime>>,
+    relative_path: String,
+    bytes_b64: String,
+) -> Result<DashboardSnapshot, String> {
+    state.send_staged_file(relative_path, bytes_b64).await
+}
+
+#[tauri::command]
+pub async fn pause_file_transfer(
+    state: State<'_, Arc<AppRuntime>>,
+    transfer_id: u64,
+) -> Result<DashboardSnapshot, String> {
+    state.pause_file_transfer(transfer_id).await
+}
+
+#[tauri::command]
+pub async fn resume_file_transfer(
+    state: State<'_, Arc<AppRuntime>>,
+    transfer_id: u64,
+) -> Result<DashboardSnapshot, String> {
+    state.resume_file_transfer(transfer_id).await
+}
+
+#[tauri::command]
+pub async fn cancel_file_transfer(
+    state: State<'_, Arc<AppRuntime>>,
+    transfer_id: u64,
+) -> Result<DashboardSnapshot, String> {
+    state.cancel_file_transfer(transfer_id).await
+}

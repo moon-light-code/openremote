@@ -37,6 +37,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.openremote.android.AndroidPermissionsState
 import app.openremote.android.AndroidSettingsState
+import app.openremote.android.AndroidTransferItem
 import app.openremote.android.AndroidUiState
 import app.openremote.android.PendingIncomingItem
 import org.json.JSONObject
@@ -89,6 +91,10 @@ fun OpenRemoteRoot(
     onAttachSurface: (Surface?) -> Unit,
     onSendInputJson: (String) -> Unit,
     onPushClipboard: () -> Unit,
+    onPickAndSendFile: () -> Unit,
+    onPauseTransfer: (Long) -> Unit,
+    onResumeTransfer: (Long) -> Unit,
+    onCancelTransfer: (Long) -> Unit,
     onToggleAudioMuted: () -> Unit,
     onToggleTheme: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -201,6 +207,10 @@ fun OpenRemoteRoot(
                         onAttachSurface = onAttachSurface,
                         onSendInputJson = onSendInputJson,
                         onPushClipboard = onPushClipboard,
+                        onPickAndSendFile = onPickAndSendFile,
+                        onPauseTransfer = onPauseTransfer,
+                        onResumeTransfer = onResumeTransfer,
+                        onCancelTransfer = onCancelTransfer,
                         onToggleAudioMuted = onToggleAudioMuted
                     )
                 }
@@ -323,10 +333,16 @@ private fun DashboardTab(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = perms.remoteInput, onCheckedChange = { perms = perms.copy(remoteInput = it) })
-                    Text("Control Input")
-                    Spacer(Modifier.width(12.dp))
+                    Text("Input")
+                    Spacer(Modifier.width(8.dp))
                     Checkbox(checked = perms.audioStream, onCheckedChange = { perms = perms.copy(audioStream = it) })
                     Text("Audio")
+                    Spacer(Modifier.width(8.dp))
+                    Checkbox(checked = perms.fileTransfer, onCheckedChange = { perms = perms.copy(fileTransfer = it) })
+                    Text("Files")
+                    Spacer(Modifier.width(8.dp))
+                    Checkbox(checked = perms.clipboardSync, onCheckedChange = { perms = perms.copy(clipboardSync = it) })
+                    Text("Clip")
                 }
                 Button(
                     onClick = { onConnect(partnerId, partnerPw, perms) },
@@ -366,9 +382,15 @@ private fun SessionTab(
     onAttachSurface: (Surface?) -> Unit,
     onSendInputJson: (String) -> Unit,
     onPushClipboard: () -> Unit,
+    onPickAndSendFile: () -> Unit,
+    onPauseTransfer: (Long) -> Unit,
+    onResumeTransfer: (Long) -> Unit,
+    onCancelTransfer: (Long) -> Unit,
     onToggleAudioMuted: () -> Unit
 ) {
     val sess = state.activeSession ?: return
+    var showTransfers by remember { mutableStateOf(false) }
+    var textInputDraft by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -379,14 +401,29 @@ private fun SessionTab(
                 Text("${sess.peerName} (${sess.transportLabel})", fontWeight = FontWeight.Bold)
                 Text("SAS: ${sess.sasCode} · RTT: ${sess.rttMs} ms", style = MaterialTheme.typography.bodySmall)
             }
+            OutlinedButton(onClick = { showTransfers = !showTransfers }) {
+                Text("Files (${sess.transfers.size})")
+            }
+            Spacer(Modifier.width(4.dp))
             OutlinedButton(onClick = onToggleAudioMuted) {
                 Text(if (state.audioMuted) "Unmute" else "Mute")
             }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
             Button(
                 onClick = onEmergencyDisconnect,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) { Text("Disconnect") }
+        }
+
+        if (showTransfers) {
+            FileTransferCard(
+                fileTransferAllowed = sess.permissions.fileTransfer,
+                transfers = sess.transfers,
+                onPickAndSendFile = onPickAndSendFile,
+                onPauseTransfer = onPauseTransfer,
+                onResumeTransfer = onResumeTransfer,
+                onCancelTransfer = onCancelTransfer
+            )
         }
 
         if (sess.role == "host") {
@@ -404,6 +441,15 @@ private fun SessionTab(
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Allow File Transfer", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = sess.permissions.fileTransfer,
+                            onCheckedChange = {
+                                onUpdatePermissions(sess.permissions.copy(fileTransfer = it))
+                            }
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Allow Audio Playback Capture", modifier = Modifier.weight(1f))
                         Switch(
                             checked = sess.permissions.audioStream,
@@ -416,6 +462,33 @@ private fun SessionTab(
                 }
             }
         } else {
+            if (sess.permissions.remoteInput) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = textInputDraft,
+                        onValueChange = { textInputDraft = it },
+                        label = { Text("Type text to remote device") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        enabled = textInputDraft.isNotEmpty(),
+                        onClick = {
+                            val json = JSONObject().apply {
+                                put("TextInput", JSONObject().apply {
+                                    put("utf8_text", textInputDraft)
+                                })
+                            }.toString()
+                            onSendInputJson(json)
+                            textInputDraft = ""
+                        }
+                    ) { Text("Send") }
+                }
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -469,6 +542,54 @@ private fun SessionTab(
 }
 
 @Composable
+private fun FileTransferCard(
+    fileTransferAllowed: Boolean,
+    transfers: List<AndroidTransferItem>,
+    onPickAndSendFile: () -> Unit,
+    onPauseTransfer: (Long) -> Unit,
+    onResumeTransfer: (Long) -> Unit,
+    onCancelTransfer: (Long) -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Encrypted File Transfer (BLAKE3)", fontWeight = FontWeight.Bold)
+                Button(enabled = fileTransferAllowed, onClick = onPickAndSendFile) {
+                    Text("Send File")
+                }
+            }
+            if (!fileTransferAllowed) {
+                Text("File transfer is disabled by session permissions.", style = MaterialTheme.typography.bodySmall)
+            }
+            transfers.forEach { t ->
+                val pct = if (t.totalBytes > 0L) {
+                    (t.bytesTransferred.toFloat() / t.totalBytes.toFloat()).coerceIn(0f, 1f)
+                } else if (t.state == "Completed") 1f else 0f
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("${t.direction}: ${t.relativePath} (${t.state}${if (t.verified) " · Verified" else ""})", style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (t.state == "Active") {
+                            OutlinedButton(onClick = { onPauseTransfer(t.transferId) }) { Text("Pause") }
+                        }
+                        if (t.state == "Paused") {
+                            OutlinedButton(onClick = { onResumeTransfer(t.transferId) }) { Text("Resume") }
+                        }
+                        if (t.state == "Active" || t.state == "Paused" || t.state == "PendingOffer") {
+                            OutlinedButton(onClick = { onCancelTransfer(t.transferId) }) { Text("Cancel") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun IncomingApprovalDialog(
     incoming: PendingIncomingItem,
     onRespond: (String, Boolean, AndroidPermissionsState) -> Unit
@@ -493,6 +614,10 @@ private fun IncomingApprovalDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = perms.clipboardSync, onCheckedChange = { perms = perms.copy(clipboardSync = it) })
                     Text("Allow Clipboard")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = perms.fileTransfer, onCheckedChange = { perms = perms.copy(fileTransfer = it) })
+                    Text("Allow File Transfer")
                 }
             }
         },
