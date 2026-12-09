@@ -1,8 +1,9 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use openremote_protocol::{TransportKind, WireEnvelope};
+use openremote_protocol::{TransportKind, WireEnvelope, MAX_WIRE_MESSAGE_BYTES};
 use openremote_security::SessionCipher;
 use tokio::sync::{mpsc, watch, Mutex};
 use webrtc::api::media_engine::MediaEngine;
@@ -22,6 +23,11 @@ use crate::monitor::ConnectionQualityMetrics;
 use crate::sdp::{classify_candidate_pair_debug, extract_sdp_dtls_fingerprint};
 
 const CONTROL_CHANNEL_LABEL: &str = "openremote-ctrl";
+const FRAME_SINGLE_TAG: u8 = 0x00;
+const FRAME_CHUNK_TAG: u8 = 0x01;
+const MAX_SCTP_CHUNK_BYTES: usize = 32 * 1024;
+const MAX_FRAGMENTS_PER_FRAME: usize = 512;
+const MAX_INFLIGHT_REASSEMBLIES: usize = 16;
 
 pub struct PeerSessionTransport {
     pc: Arc<RTCPeerConnection>,
@@ -206,19 +212,40 @@ impl PeerSessionTransport {
             cipher.seal(&raw)?
         };
 
-        let mut framed = Vec::with_capacity(8 + ct.len());
-        framed.extend_from_slice(&seq.to_le_bytes());
-        framed.extend_from_slice(&ct);
-
         let dc = self
             .data_channel
             .lock()
             .await
             .clone()
             .ok_or(NetworkError::ChannelNotOpen)?;
-        dc.send(&Bytes::from(framed))
-            .await
-            .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+
+        if ct.len() <= MAX_SCTP_CHUNK_BYTES {
+            let mut framed = Vec::with_capacity(1 + 8 + ct.len());
+            framed.push(FRAME_SINGLE_TAG);
+            framed.extend_from_slice(&seq.to_le_bytes());
+            framed.extend_from_slice(&ct);
+            dc.send(&Bytes::from(framed))
+                .await
+                .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+            return Ok(());
+        }
+
+        let chunks: Vec<&[u8]> = ct.chunks(MAX_SCTP_CHUNK_BYTES).collect();
+        if chunks.len() > MAX_FRAGMENTS_PER_FRAME {
+            return Err(NetworkError::InvalidFrame);
+        }
+        let total = chunks.len() as u16;
+        for (idx, piece) in chunks.into_iter().enumerate() {
+            let mut framed = Vec::with_capacity(1 + 8 + 2 + 2 + piece.len());
+            framed.push(FRAME_CHUNK_TAG);
+            framed.extend_from_slice(&seq.to_le_bytes());
+            framed.extend_from_slice(&(idx as u16).to_le_bytes());
+            framed.extend_from_slice(&total.to_le_bytes());
+            framed.extend_from_slice(piece);
+            dc.send(&Bytes::from(framed))
+                .await
+                .map_err(|e| NetworkError::WebRtc(e.to_string()))?;
+        }
         Ok(())
     }
 
@@ -331,6 +358,75 @@ impl PeerSessionTransport {
     }
 }
 
+struct PartialFrame {
+    seq: u64,
+    total_chunks: usize,
+    received_chunks: usize,
+    total_bytes: usize,
+    chunks: Vec<Option<Vec<u8>>>,
+}
+
+#[derive(Default)]
+struct FragReassembler {
+    pending: VecDeque<PartialFrame>,
+}
+
+impl FragReassembler {
+    fn push(&mut self, seq: u64, idx: usize, total: usize, data: &[u8]) -> Option<(u64, Vec<u8>)> {
+        if !(2..=MAX_FRAGMENTS_PER_FRAME).contains(&total) || idx >= total || data.is_empty() {
+            return None;
+        }
+        let pos = match self.pending.iter().position(|p| p.seq == seq) {
+            Some(i) => i,
+            None => {
+                if self.pending.len() >= MAX_INFLIGHT_REASSEMBLIES {
+                    self.pending.pop_front();
+                }
+                self.pending.push_back(PartialFrame {
+                    seq,
+                    total_chunks: total,
+                    received_chunks: 0,
+                    total_bytes: 0,
+                    chunks: vec![None; total],
+                });
+                self.pending.len() - 1
+            }
+        };
+
+        let mut drop_entry = false;
+        let mut ready = false;
+        if let Some(entry) = self.pending.get_mut(pos) {
+            if entry.total_chunks != total {
+                drop_entry = true;
+            } else if entry.chunks[idx].is_none() {
+                if entry.total_bytes.saturating_add(data.len()) > MAX_WIRE_MESSAGE_BYTES + 64 {
+                    drop_entry = true;
+                } else {
+                    entry.total_bytes += data.len();
+                    entry.chunks[idx] = Some(data.to_vec());
+                    entry.received_chunks += 1;
+                    ready = entry.received_chunks == entry.total_chunks;
+                }
+            }
+        }
+
+        if drop_entry {
+            self.pending.remove(pos);
+            return None;
+        }
+        if !ready {
+            return None;
+        }
+
+        let completed = self.pending.remove(pos)?;
+        let mut out = Vec::with_capacity(completed.total_bytes);
+        for part in completed.chunks.into_iter().flatten() {
+            out.extend_from_slice(&part);
+        }
+        Some((completed.seq, out))
+    }
+}
+
 fn wire_data_channel(
     dc: Arc<RTCDataChannel>,
     cipher: Arc<Mutex<Option<SessionCipher>>>,
@@ -343,24 +439,45 @@ fn wire_data_channel(
         Box::pin(async {})
     }));
 
+    let reassembler = Arc::new(Mutex::new(FragReassembler::default()));
     dc.on_message(Box::new(move |msg: DataChannelMessage| {
         let cipher = Arc::clone(&cipher);
         let inbound_tx = inbound_tx.clone();
+        let reassembler = Arc::clone(&reassembler);
         Box::pin(async move {
-            if msg.data.len() <= 8 {
-                return;
-            }
-            let mut seq_bytes = [0u8; 8];
-            seq_bytes.copy_from_slice(&msg.data[..8]);
-            let seq = u64::from_le_bytes(seq_bytes);
-            let ct = &msg.data[8..];
+            let (seq, ct) = match msg.data.first().copied() {
+                Some(FRAME_SINGLE_TAG) => {
+                    if msg.data.len() <= 9 {
+                        return;
+                    }
+                    let mut seq_bytes = [0u8; 8];
+                    seq_bytes.copy_from_slice(&msg.data[1..9]);
+                    (u64::from_le_bytes(seq_bytes), msg.data[9..].to_vec())
+                }
+                Some(FRAME_CHUNK_TAG) => {
+                    if msg.data.len() <= 13 {
+                        return;
+                    }
+                    let mut seq_bytes = [0u8; 8];
+                    seq_bytes.copy_from_slice(&msg.data[1..9]);
+                    let seq = u64::from_le_bytes(seq_bytes);
+                    let idx = u16::from_le_bytes([msg.data[9], msg.data[10]]) as usize;
+                    let total = u16::from_le_bytes([msg.data[11], msg.data[12]]) as usize;
+                    let mut rx = reassembler.lock().await;
+                    let Some(done) = rx.push(seq, idx, total, &msg.data[13..]) else {
+                        return;
+                    };
+                    done
+                }
+                _ => return,
+            };
 
             let plaintext = {
                 let mut guard = cipher.lock().await;
                 let Some(c) = guard.as_mut() else {
                     return;
                 };
-                match c.open(seq, ct) {
+                match c.open(seq, &ct) {
                     Ok(pt) => pt,
                     Err(_) => return,
                 }
