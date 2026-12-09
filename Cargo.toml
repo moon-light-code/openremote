@@ -12,6 +12,7 @@ members = [
     "infrastructure/discovery-server",
     "infrastructure/signaling-server",
     "infrastructure/bootstrap-node",
+    "tests/integration",
 ]
 exclude = [
     "apps/windows/src-tauri",

@@ -1,0 +1,26 @@
+[package]
+name = "openremote-integration-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+axum.workspace = true
+blake3.workspace = true
+openremote-discovery.workspace = true
+openremote-discovery-server = { path = "../../infrastructure/discovery-server" }
+openremote-file-transfer.workspace = true
+openremote-identity.workspace = true
+openremote-media = { path = "../../core/media" }
+openremote-networking = { path = "../../core/networking" }
+openremote-protocol.workspace = true
+openremote-security.workspace = true
+openremote-signaling = { path = "../../core/signaling" }
+openremote-signaling-server = { path = "../../infrastructure/signaling-server" }
+postcard.workspace = true
+tokio.workspace = true
+webrtc.workspace = true
