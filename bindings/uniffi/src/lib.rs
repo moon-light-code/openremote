@@ -726,9 +726,8 @@ impl OpenRemoteAndroidNode {
                         let mut g = inner_fb.write().await;
                         g.pending_outgoing = None;
                         g.active_session = None;
-                        g.last_error = Some(
-                            "Direct P2P timed out; enable relay fallback in Settings.".into(),
-                        );
+                        g.last_error =
+                            Some("Direct P2P timed out; enable relay fallback in Settings.".into());
                         emit_state(&g);
                     }
                 }

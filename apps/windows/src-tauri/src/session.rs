@@ -1845,8 +1845,8 @@ impl AppRuntime {
         let Ok(client_hello) = postcard::from_bytes::<HandshakeMessage>(&hello_bytes) else {
             return;
         };
-        let stage = negotiate_stage_policy(&net_cfg, is_retry)
-            .unwrap_or(ConnectivityStage::DirectFirst);
+        let stage =
+            negotiate_stage_policy(&net_cfg, is_retry).unwrap_or(ConnectivityStage::DirectFirst);
         let Ok(rtc_cfg) = build_rtc_configuration(&net_cfg, stage) else {
             return;
         };
@@ -2627,10 +2627,8 @@ impl AppRuntime {
                     sess.bitrate_kbps = metrics.bitrate_kbps;
                 }
                 if net_changed {
-                    g.last_error = Some(
-                        "Local network interface change detected during session."
-                            .into(),
-                    );
+                    g.last_error =
+                        Some("Local network interface change detected during session.".into());
                 }
                 emit_snapshot(&g, &build_snapshot(&g));
             }
