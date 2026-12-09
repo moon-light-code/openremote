@@ -114,7 +114,10 @@ async fn full_e2e_discovery_signaling_webrtc_media_file_transfer_and_diagnostics
     let turn_creds = fetch_turn_credentials(&sig_http_url, None, &viewer_id)
         .await
         .unwrap();
-    assert_eq!(turn_creds.urls, vec!["turn:relay.selfhost.local:3478".to_string()]);
+    assert_eq!(
+        turn_creds.urls,
+        vec!["turn:relay.selfhost.local:3478".to_string()]
+    );
     assert!(!turn_creds.username.is_empty());
     assert!(!turn_creds.password.is_empty());
     assert!(turn_creds.ttl_secs > 0);
@@ -275,9 +278,17 @@ async fn full_e2e_discovery_signaling_webrtc_media_file_transfer_and_diagnostics
     assert_eq!(seen_answer_fp, answer_fp);
 
     let completed = hs_ctx
-        .complete_with_server_hello(&recv_server_hello, &revocations, &viewer_id.device_id(), now)
+        .complete_with_server_hello(
+            &recv_server_hello,
+            &revocations,
+            &viewer_id.device_id(),
+            now,
+        )
         .unwrap();
-    assert_eq!(completed.session_keys.sas_code, accepted.session_keys.sas_code);
+    assert_eq!(
+        completed.session_keys.sas_code,
+        accepted.session_keys.sas_code
+    );
 
     viewer_tx
         .install_session_cipher(SessionCipher::new_initiator(&completed.session_keys))
@@ -427,7 +438,10 @@ async fn full_e2e_discovery_signaling_webrtc_media_file_transfer_and_diagnostics
         .unwrap();
     assert!(matches!(
         v_auth.payload,
-        WireMessage::Handshake(HandshakeMessage::AuthResult(AuthResult { accepted: true, .. }))
+        WireMessage::Handshake(HandshakeMessage::AuthResult(AuthResult {
+            accepted: true,
+            ..
+        }))
     ));
 
     // 8. Live encoded Video + Audio + Input + Clipboard + mid-session permission update.
@@ -660,9 +674,13 @@ fn security_revocation_replay_auth_and_relay_policy_enforced() {
 
     let mut temp_store = TemporaryPasswordStore::new();
     let issued = temp_store.issue(10_000, now).unwrap();
-    assert!(temp_store.verify(&issued.plaintext_once, now + 1_000).unwrap());
+    assert!(temp_store
+        .verify(&issued.plaintext_once, now + 1_000)
+        .unwrap());
     assert!(!temp_store.verify("INVALID12345", now + 1_000).unwrap());
-    assert!(!temp_store.verify(&issued.plaintext_once, now + 20_000).unwrap());
+    assert!(!temp_store
+        .verify(&issued.plaintext_once, now + 20_000)
+        .unwrap());
     temp_store.invalidate();
     assert!(!temp_store.verify(&issued.plaintext_once, now).unwrap());
 
@@ -697,7 +715,10 @@ fn security_revocation_replay_auth_and_relay_policy_enforced() {
     let mut s_cipher = SessionCipher::new_responder(&accepted.session_keys);
 
     let (seq1, ct1) = c_cipher.seal(b"openremote-secret-payload").unwrap();
-    assert_eq!(s_cipher.open(seq1, &ct1).unwrap(), b"openremote-secret-payload");
+    assert_eq!(
+        s_cipher.open(seq1, &ct1).unwrap(),
+        b"openremote-secret-payload"
+    );
     let replay_res = s_cipher.open(seq1, &ct1);
     assert!(matches!(replay_res, Err(SecurityError::ReplayRejected(1))));
 
@@ -780,5 +801,8 @@ fn security_revocation_replay_auth_and_relay_policy_enforced() {
     assert_eq!(relay_lbl, "community-coturn.example:3478");
     let forced_rtc =
         build_rtc_configuration(&configured_cfg, ConnectivityStage::ForcedRelayDiagnostic).unwrap();
-    assert_eq!(forced_rtc.ice_transport_policy, RTCIceTransportPolicy::Relay);
+    assert_eq!(
+        forced_rtc.ice_transport_policy,
+        RTCIceTransportPolicy::Relay
+    );
 }
