@@ -632,10 +632,9 @@ async fn full_e2e_discovery_signaling_webrtc_media_file_transfer_and_diagnostics
         let WireMessage::FileTransfer(ft_chunk) = v_chunk.payload else {
             panic!("expected file chunk");
         };
-        if let Some(reply) = viewer_ft.handle_message(ft_chunk, &downgraded).unwrap() {
-            if let FileTransferMessage::Complete { verified, .. } = reply {
-                verified_complete = verified;
-            }
+        let reply = viewer_ft.handle_message(ft_chunk, &downgraded).unwrap();
+        if let Some(FileTransferMessage::Complete { verified, .. }) = reply {
+            verified_complete = verified;
         }
     }
     assert!(verified_complete);
