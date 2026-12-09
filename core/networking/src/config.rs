@@ -87,6 +87,32 @@ pub fn build_rtc_configuration(
     })
 }
 
+/// Evaluates whether fallback to a user-configured TURN relay is permitted.
+/// Never falls back unless `allow_relay_fallback` is explicitly enabled and at
+/// least one user-configured TURN server exists.
+pub fn negotiate_stage_policy(
+    config: &NetworkConfig,
+    direct_timed_out: bool,
+) -> Result<ConnectivityStage, NetworkError> {
+    if !direct_timed_out {
+        return Ok(ConnectivityStage::DirectFirst);
+    }
+    if !config.allow_relay_fallback || config.turn_servers.is_empty() {
+        return Err(NetworkError::RelayNotPermitted);
+    }
+    Ok(ConnectivityStage::ConfiguredRelayFallback)
+}
+
+/// Returns a display label for the user's configured TURN relay (or a generic label).
+pub fn configured_relay_label(config: &NetworkConfig) -> String {
+    config
+        .turn_servers
+        .first()
+        .map(|t| t.label.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| "User-configured TURN relay".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +148,33 @@ mod tests {
         let forced =
             build_rtc_configuration(&cfg, ConnectivityStage::ForcedRelayDiagnostic).unwrap();
         assert_eq!(forced.ice_transport_policy, RTCIceTransportPolicy::Relay);
+        assert_eq!(configured_relay_label(&cfg), "Community Relay");
+    }
+
+    #[test]
+    fn fallback_policy_enforces_user_consent() {
+        let mut cfg = NetworkConfig {
+            turn_servers: vec![TurnServerConfig {
+                label: "Operator TURN".into(),
+                urls: vec!["turn:turn.example.org:3478".into()],
+                username: "u".into(),
+                credential: "p".into(),
+            }],
+            allow_relay_fallback: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            negotiate_stage_policy(&cfg, false).unwrap(),
+            ConnectivityStage::DirectFirst
+        );
+        assert!(matches!(
+            negotiate_stage_policy(&cfg, true),
+            Err(NetworkError::RelayNotPermitted)
+        ));
+        cfg.allow_relay_fallback = true;
+        assert_eq!(
+            negotiate_stage_policy(&cfg, true).unwrap(),
+            ConnectivityStage::ConfiguredRelayFallback
+        );
     }
 }

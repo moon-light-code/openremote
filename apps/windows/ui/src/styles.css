@@ -640,3 +640,11 @@ html[data-theme="light"] .alert-error {
   width: 100%;
   height: 6px;
 }
+
+.relay-banner {
+  padding: 0.55rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+  font-size: 0.85rem;
+}

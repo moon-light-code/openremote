@@ -23,7 +23,8 @@ use openremote_media::{
     AdaptiveQualityController, ImaAdpcmDecoder, QualityPreset, RgbaDeltaCodec, VideoStreamConfig,
 };
 use openremote_networking::{
-    build_rtc_configuration, ConnectivityStage, NetworkConfig, PeerSessionTransport,
+    build_rtc_configuration, configured_relay_label, negotiate_stage_policy, ConnectivityStage,
+    NetworkConfig, NetworkInterfaceMonitor, PeerSessionTransport,
 };
 use openremote_protocol::{
     AuthCredential, AuthMethod, AuthResult, ClipboardMessage, CodecKind, DiagnosticsMessage,
@@ -288,6 +289,7 @@ struct RuntimeInner {
     pending_incoming: Option<PendingIncomingOffer>,
     pending_outgoing: Option<OutgoingPendingSetup>,
     active_session: Option<ActiveSessionController>,
+    last_offer_from: Option<(DeviceId, u64)>,
     last_error: Option<String>,
 }
 
@@ -324,6 +326,7 @@ impl AppRuntime {
                 pending_incoming: None,
                 pending_outgoing: None,
                 active_session: None,
+                last_offer_from: None,
                 last_error: None,
             })),
             connect_lock: Mutex::new(()),
@@ -524,7 +527,102 @@ impl AppRuntime {
             );
         };
 
-        let rtc_cfg = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst)
+        let transport = self
+            .send_outgoing_offer(
+                target_device_id,
+                req.permissions,
+                req.password.clone(),
+                Arc::clone(&signal_sender),
+                &net_cfg,
+                clone_identity(&identity),
+                ConnectivityStage::DirectFirst,
+            )
+            .await?;
+
+        let rt_fb = Arc::clone(self);
+        let direct_t = Arc::clone(&transport);
+        let sig_fb = Arc::clone(&signal_sender);
+        let fb_password = req.password.clone();
+        let fb_perms = req.permissions;
+        tokio::spawn(async move {
+            let timeout = Duration::from_millis(net_cfg.direct_attempt_timeout_ms.max(2_000));
+            if direct_t.wait_ready_with_timeout(timeout).await.is_ok() {
+                return;
+            }
+            let still_waiting = {
+                let g = rt_fb.inner.read().await;
+                let pend_same = g
+                    .pending_outgoing
+                    .as_ref()
+                    .is_some_and(|p| Arc::ptr_eq(&p.transport, &direct_t));
+                let sess_same = g.active_session.as_ref().is_some_and(|s| {
+                    Arc::ptr_eq(&s.transport, &direct_t) && s.state != "Connected"
+                });
+                pend_same || sess_same
+            };
+            if !still_waiting {
+                return;
+            }
+
+            let _ = direct_t.close().await;
+            match negotiate_stage_policy(&net_cfg, true) {
+                Ok(stage) => {
+                    {
+                        let mut g = rt_fb.inner.write().await;
+                        g.pending_outgoing = None;
+                        g.active_session = None;
+                        g.last_error = Some(
+                            "Direct P2P timed out; retrying via your configured TURN relay..."
+                                .into(),
+                        );
+                        emit_snapshot(&g, &build_snapshot(&g));
+                    }
+                    if let Ok(relay_t) = rt_fb
+                        .send_outgoing_offer(
+                            target_device_id,
+                            fb_perms,
+                            fb_password,
+                            Arc::clone(&sig_fb),
+                            &net_cfg,
+                            identity,
+                            stage,
+                        )
+                        .await
+                    {
+                        let _ = relay_t.wait_ready_with_timeout(timeout).await;
+                    }
+                }
+                Err(_) => {
+                    let _ = sig_fb.send(SignalingPayload::Hangup {
+                        reason: "Direct P2P timed out and relay fallback is disabled".into(),
+                    });
+                    let mut g = rt_fb.inner.write().await;
+                    g.pending_outgoing = None;
+                    g.active_session = None;
+                    g.last_error = Some(
+                        "Direct P2P timed out; relay fallback is disabled in Settings.".into(),
+                    );
+                    emit_snapshot(&g, &build_snapshot(&g));
+                }
+            }
+        });
+
+        let snap = self.snapshot().await;
+        Ok(snap)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_outgoing_offer(
+        &self,
+        target_device_id: DeviceId,
+        permissions: SessionPermissions,
+        password: String,
+        signal_sender: Arc<SignalSender>,
+        net_cfg: &NetworkConfig,
+        identity: IdentityKeypair,
+        stage: ConnectivityStage,
+    ) -> Result<Arc<PeerSessionTransport>, String> {
+        let rtc_cfg = build_rtc_configuration(net_cfg, stage)
             .map_err(|e| format!("RTC config error: {e}"))?;
         let mut transport = PeerSessionTransport::new(rtc_cfg, true)
             .await
@@ -542,7 +640,7 @@ impl AppRuntime {
             &identity,
             Some(target_device_id),
             dtls_fp,
-            req.permissions,
+            permissions,
             now,
         );
         let hello_bytes =
@@ -553,8 +651,8 @@ impl AppRuntime {
             g.pending_outgoing = Some(OutgoingPendingSetup {
                 peer_device_id: target_device_id,
                 handshake_ctx,
-                requested_permissions: req.permissions,
-                password: req.password,
+                requested_permissions: permissions,
+                password,
                 transport: Arc::clone(&transport),
                 signal: Arc::clone(&signal_sender),
                 inbound_rx: Some(inbound_rx),
@@ -568,8 +666,7 @@ impl AppRuntime {
             hello_bytes,
         })?;
 
-        let snap = self.snapshot().await;
-        Ok(snap)
+        Ok(transport)
     }
 
     pub async fn respond_incoming_connection(
@@ -1730,18 +1827,27 @@ impl AppRuntime {
                         .map(|t| t.nickname.clone())
                 })
                 .unwrap_or_else(|| from_device_id.short_fingerprint());
+            let mut g = self.inner.write().await;
+            let is_retry = matches!(
+                g.last_offer_from,
+                Some((prev, ts)) if prev == from_device_id && now.saturating_sub(ts) < 45_000
+            );
+            g.last_offer_from = Some((from_device_id, now));
             (
                 clone_identity(&g.identity),
                 build_network_config(&g.settings),
                 g.revocations.clone(),
                 name,
+                is_retry,
             )
         };
 
         let Ok(client_hello) = postcard::from_bytes::<HandshakeMessage>(&hello_bytes) else {
             return;
         };
-        let Ok(rtc_cfg) = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst) else {
+        let stage = negotiate_stage_policy(&net_cfg, is_retry)
+            .unwrap_or(ConnectivityStage::DirectFirst);
+        let Ok(rtc_cfg) = build_rtc_configuration(&net_cfg, stage) else {
             return;
         };
         let Ok(mut transport) = PeerSessionTransport::new(rtc_cfg, false).await else {
@@ -1980,14 +2086,26 @@ impl AppRuntime {
 
         tokio::spawn(async move {
             wait_dc_open(&t_rx).await;
-            if let Some(sess) = rt.inner.write().await.active_session.as_mut() {
-                sess.state = "Connected".into();
-                if let Some((kind, _, _)) = t_rx.selected_transport_route("").await {
+            {
+                let mut g = rt.inner.write().await;
+                let relay_label = configured_relay_label(&build_network_config(&g.settings));
+                if let Some((kind, _, _)) = t_rx.selected_transport_route(&relay_label).await {
                     let (label, relayed) = format_transport_kind(&kind);
-                    sess.transport_label = label;
-                    sess.relayed = relayed;
+                    if let Some(sess) = g.active_session.as_mut() {
+                        sess.state = "Connected".into();
+                        sess.transport_label = label;
+                        sess.relayed = relayed;
+                    }
+                } else if let Some(sess) = g.active_session.as_mut() {
+                    sess.state = "Connected".into();
                 }
             }
+            rt.spawn_diagnostics_monitor(
+                Arc::clone(&t_rx),
+                Arc::clone(&seq_rx),
+                Arc::clone(&stop_rx),
+                false,
+            );
             let _ = t_rx
                 .send_encrypted(&WireEnvelope::new(
                     seq_rx.fetch_add(1, Ordering::Relaxed),
@@ -2291,12 +2409,18 @@ impl AppRuntime {
         let rt = Arc::clone(self);
         tokio::spawn(async move {
             wait_dc_open(&transport).await;
-            if let Some(sess) = rt.inner.write().await.active_session.as_mut() {
-                sess.state = "Connected".into();
-                if let Some((kind, _, _)) = transport.selected_transport_route("").await {
+            {
+                let mut g = rt.inner.write().await;
+                let relay_label = configured_relay_label(&build_network_config(&g.settings));
+                if let Some((kind, _, _)) = transport.selected_transport_route(&relay_label).await {
                     let (label, relayed) = format_transport_kind(&kind);
-                    sess.transport_label = label;
-                    sess.relayed = relayed;
+                    if let Some(sess) = g.active_session.as_mut() {
+                        sess.state = "Connected".into();
+                        sess.transport_label = label;
+                        sess.relayed = relayed;
+                    }
+                } else if let Some(sess) = g.active_session.as_mut() {
+                    sess.state = "Connected".into();
                 }
             }
 
@@ -2312,25 +2436,12 @@ impl AppRuntime {
                     .await;
             }
 
-            let t_ping = Arc::clone(&transport);
-            let stop_ping = Arc::clone(&stop_flag);
-            let seq_ping = Arc::clone(&seq_counter);
-            tokio::spawn(async move {
-                let mut pseq = 1u64;
-                while !stop_ping.load(Ordering::Relaxed) {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    let _ = t_ping
-                        .send_encrypted(&WireEnvelope::new(
-                            seq_ping.fetch_add(1, Ordering::Relaxed),
-                            WireMessage::Diagnostics(DiagnosticsMessage::Ping {
-                                seq: pseq,
-                                sent_at_ms: now_ms(),
-                            }),
-                        ))
-                        .await;
-                    pseq += 1;
-                }
-            });
+            rt.spawn_diagnostics_monitor(
+                Arc::clone(&transport),
+                Arc::clone(&seq_counter),
+                Arc::clone(&stop_flag),
+                true,
+            );
 
             {
                 let g = rt.inner.read().await;
@@ -2458,6 +2569,70 @@ impl AppRuntime {
                     }
                     _ => {}
                 }
+            }
+        });
+    }
+
+    fn spawn_diagnostics_monitor(
+        self: &Arc<Self>,
+        transport: Arc<PeerSessionTransport>,
+        seq_counter: Arc<AtomicU64>,
+        stop_flag: Arc<AtomicBool>,
+        send_pings: bool,
+    ) {
+        let rt = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut iface_mon = NetworkInterfaceMonitor::new();
+            let _ = iface_mon.poll_changed();
+            let mut pseq = 1u64;
+            while !stop_flag.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                if stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                if send_pings {
+                    let ping = WireEnvelope::new(
+                        seq_counter.fetch_add(1, Ordering::Relaxed),
+                        WireMessage::Diagnostics(DiagnosticsMessage::Ping {
+                            seq: pseq,
+                            sent_at_ms: now_ms(),
+                        }),
+                    );
+                    let _ = transport.send_encrypted(&ping).await;
+                    pseq += 1;
+                }
+                let net_changed = iface_mon.poll_changed().is_some();
+                let (relay_label, cur_rtt, fallback_bps) = {
+                    let g = rt.inner.read().await;
+                    let rlabel = configured_relay_label(&build_network_config(&g.settings));
+                    let (rtt, bps) = g
+                        .active_session
+                        .as_ref()
+                        .map(|s| (s.rtt_ms, s.bitrate_kbps))
+                        .unwrap_or((0, 0));
+                    (rlabel, Some(rtt).filter(|v| *v > 0), bps)
+                };
+                let metrics = transport
+                    .collect_diagnostics(&relay_label, cur_rtt, fallback_bps)
+                    .await;
+                let (label, relayed) = format_transport_kind(&metrics.route);
+                let mut g = rt.inner.write().await;
+                if let Some(sess) = g.active_session.as_mut() {
+                    sess.transport_label = label;
+                    sess.relayed = relayed;
+                    if metrics.rtt_ms > 0 {
+                        sess.rtt_ms = metrics.rtt_ms;
+                    }
+                    sess.packet_loss_ppm = metrics.packet_loss_ppm;
+                    sess.bitrate_kbps = metrics.bitrate_kbps;
+                }
+                if net_changed {
+                    g.last_error = Some(
+                        "Local network interface change detected during session."
+                            .into(),
+                    );
+                }
+                emit_snapshot(&g, &build_snapshot(&g));
             }
         });
     }

@@ -7,7 +7,10 @@ pub mod monitor;
 pub mod sdp;
 pub mod transport;
 
-pub use config::{build_rtc_configuration, ConnectivityStage, NetworkConfig, TurnServerConfig};
+pub use config::{
+    build_rtc_configuration, configured_relay_label, negotiate_stage_policy, ConnectivityStage,
+    NetworkConfig, TurnServerConfig,
+};
 pub use error::NetworkError;
 pub use monitor::{ConnectionQualityMetrics, NetworkInterfaceMonitor, NetworkSnapshot};
 pub use sdp::{

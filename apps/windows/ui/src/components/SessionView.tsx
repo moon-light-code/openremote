@@ -378,6 +378,9 @@ export function SessionView({
             SAS: <code className="mono">{session.sas_code}</code>
           </span>
           <span className="hud-meta">RTT: {session.rtt_ms} ms</span>
+          <span className="hud-meta">
+            Loss: {(session.packet_loss_ppm / 10000).toFixed(2)}% · {session.bitrate_kbps} kbps
+          </span>
           {session.role === "viewer" && (
             <span className="hud-meta">
               {resolutionLabel} · {fpsEstimate} fps
@@ -451,6 +454,13 @@ export function SessionView({
           </button>
         </div>
       </div>
+
+      {session.relayed && (
+        <div className="relay-banner" role="status">
+          <strong>Relayed Fallback Active:</strong> Direct P2P could not traverse NAT, so encrypted
+          traffic is flowing via your user-configured relay (<code>{session.transport_label}</code>).
+        </div>
+      )}
 
       {showFiles && (
         <section className="card transfer-drawer" aria-label="Encrypted File Transfer">

@@ -18,8 +18,8 @@ use openremote_identity::{
 };
 use openremote_media::{ImaAdpcmDecoder, ImaAdpcmEncoder, RgbaDeltaCodec};
 use openremote_networking::{
-    build_rtc_configuration, ConnectivityStage, NetworkConfig, PeerSessionTransport,
-    TurnServerConfig,
+    build_rtc_configuration, configured_relay_label, negotiate_stage_policy, ConnectivityStage,
+    NetworkConfig, NetworkInterfaceMonitor, PeerSessionTransport, TurnServerConfig,
 };
 use openremote_protocol::{
     AuthCredential, AuthMethod, AuthResult, ClipboardMessage, CodecKind, DiagnosticsMessage,
@@ -211,6 +211,8 @@ struct ActiveSession {
     transport_label: String,
     relayed: bool,
     rtt_ms: u32,
+    packet_loss_ppm: u32,
+    bitrate_kbps: u32,
     guard: SessionGuard,
     transport: Arc<PeerSessionTransport>,
     signal: Arc<SignalSender>,
@@ -240,6 +242,7 @@ struct NodeInner {
     pending_incoming: Option<PendingIncoming>,
     pending_outgoing: Option<OutgoingPending>,
     active_session: Option<ActiveSession>,
+    last_offer_from: Option<(DeviceId, u64)>,
     last_error: Option<String>,
 }
 
@@ -288,6 +291,8 @@ struct SessionDto {
     transport_label: String,
     relayed: bool,
     rtt_ms: u32,
+    packet_loss_ppm: u32,
+    bitrate_kbps: u32,
     permissions: SessionPermissions,
     transfers: Vec<TransferProgress>,
 }
@@ -365,6 +370,7 @@ impl OpenRemoteAndroidNode {
                 pending_incoming: None,
                 pending_outgoing: None,
                 active_session: None,
+                last_offer_from: None,
                 last_error: None,
             })),
             frame_seq: Arc::new(AtomicU64::new(1)),
@@ -650,41 +656,84 @@ impl OpenRemoteAndroidNode {
                 return Err(FfiError::msg("No LAN route or Signaling URL configured"));
             };
 
-            let rtc = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst)
-                .map_err(|e| FfiError::msg(e.to_string()))?;
-            let mut transport = PeerSessionTransport::new(rtc, true)
-                .await
-                .map_err(|e| FfiError::msg(e.to_string()))?;
-            let (offer, dtls_fp) = transport
-                .create_offer_sdp()
-                .await
-                .map_err(|e| FfiError::msg(e.to_string()))?;
-            let inbound_rx = transport.take_inbound_rx();
-            let candidates_rx = transport.take_local_candidates_rx();
-            let transport = Arc::new(transport);
+            let transport = Self::send_android_offer(
+                Arc::clone(&self.inner),
+                dev_id,
+                permissions,
+                password.clone(),
+                Arc::clone(&signal),
+                &net_cfg,
+                clone_identity(&identity),
+                ConnectivityStage::DirectFirst,
+            )
+            .await?;
 
-            let (handshake_ctx, hello) =
-                HandshakeContext::initiate(&identity, Some(dev_id), dtls_fp, permissions, now_ms());
-            let hello_bytes =
-                postcard::to_allocvec(&hello).map_err(|e| FfiError::msg(e.to_string()))?;
-
-            self.inner.write().await.pending_outgoing = Some(OutgoingPending {
-                peer_device_id: dev_id,
-                handshake_ctx,
-                requested_permissions: permissions,
-                password,
-                transport,
-                signal: Arc::clone(&signal),
-                inbound_rx: Some(inbound_rx),
-                candidates_rx: Some(candidates_rx),
+            let inner_fb = Arc::clone(&self.inner);
+            let direct_t = Arc::clone(&transport);
+            let sig_fb = Arc::clone(&signal);
+            tokio::spawn(async move {
+                let timeout = Duration::from_millis(net_cfg.direct_attempt_timeout_ms.max(2_000));
+                if direct_t.wait_ready_with_timeout(timeout).await.is_ok() {
+                    return;
+                }
+                let still_waiting = {
+                    let g = inner_fb.read().await;
+                    let pend_same = g
+                        .pending_outgoing
+                        .as_ref()
+                        .is_some_and(|p| Arc::ptr_eq(&p.transport, &direct_t));
+                    let sess_same = g
+                        .active_session
+                        .as_ref()
+                        .is_some_and(|s| Arc::ptr_eq(&s.transport, &direct_t) && s.rtt_ms == 0);
+                    pend_same || sess_same
+                };
+                if !still_waiting {
+                    return;
+                }
+                let _ = direct_t.close().await;
+                match negotiate_stage_policy(&net_cfg, true) {
+                    Ok(stage) => {
+                        {
+                            let mut g = inner_fb.write().await;
+                            g.pending_outgoing = None;
+                            g.active_session = None;
+                            g.last_error = Some(
+                                "Direct P2P timed out; retrying via your configured TURN relay..."
+                                    .into(),
+                            );
+                            emit_state(&g);
+                        }
+                        if let Ok(relay_t) = Self::send_android_offer(
+                            Arc::clone(&inner_fb),
+                            dev_id,
+                            permissions,
+                            password,
+                            Arc::clone(&sig_fb),
+                            &net_cfg,
+                            identity,
+                            stage,
+                        )
+                        .await
+                        {
+                            let _ = relay_t.wait_ready_with_timeout(timeout).await;
+                        }
+                    }
+                    Err(_) => {
+                        let _ = sig_fb.send(SignalingPayload::Hangup {
+                            reason: "Direct P2P timed out and relay fallback is disabled".into(),
+                        });
+                        let mut g = inner_fb.write().await;
+                        g.pending_outgoing = None;
+                        g.active_session = None;
+                        g.last_error = Some(
+                            "Direct P2P timed out; enable relay fallback in Settings.".into(),
+                        );
+                        emit_state(&g);
+                    }
+                }
             });
-
-            signal
-                .send(SignalingPayload::SdpOffer {
-                    sdp: offer.sdp,
-                    hello_bytes,
-                })
-                .map_err(FfiError::msg)
+            Ok(())
         })
     }
 
@@ -747,6 +796,8 @@ impl OpenRemoteAndroidNode {
                     transport_label: pending.route_hint.clone(),
                     relayed: false,
                     rtt_ms: 0,
+                    packet_loss_ppm: 0,
+                    bitrate_kbps: 0,
                     guard,
                     transport: Arc::clone(&pending.transport),
                     signal: Arc::clone(&pending.signal),
@@ -1347,18 +1398,26 @@ impl OpenRemoteAndroidNode {
                         .get(&from)
                         .map(|p| p.announcement.display_name.clone())
                         .unwrap_or_else(|| from.short_fingerprint());
+                    let mut g = inner.write().await;
+                    let is_retry = matches!(
+                        g.last_offer_from,
+                        Some((prev, ts)) if prev == from && now.saturating_sub(ts) < 45_000
+                    );
+                    g.last_offer_from = Some((from, now));
                     (
                         clone_identity(&g.identity),
                         build_net_cfg(&g.settings),
                         g.revocations.clone(),
                         name,
+                        is_retry,
                     )
                 };
                 let Ok(hello) = postcard::from_bytes::<HandshakeMessage>(&hello_bytes) else {
                     return;
                 };
-                let Ok(rtc) = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst)
-                else {
+                let stage = negotiate_stage_policy(&net_cfg, is_retry)
+                    .unwrap_or(ConnectivityStage::DirectFirst);
+                let Ok(rtc) = build_rtc_configuration(&net_cfg, stage) else {
                     return;
                 };
                 let Ok(mut transport) = PeerSessionTransport::new(rtc, false).await else {
@@ -1473,6 +1532,8 @@ impl OpenRemoteAndroidNode {
                         transport_label: "Negotiating Direct P2P".into(),
                         relayed: false,
                         rtt_ms: 0,
+                        packet_loss_ppm: 0,
+                        bitrate_kbps: 0,
                         guard: SessionGuard::new(
                             from,
                             true,
@@ -1580,7 +1641,8 @@ impl OpenRemoteAndroidNode {
                     .map(|s| s.guard.permissions)
                     .unwrap_or_else(SessionPermissions::view_only);
                 let is_host = g.active_session.as_ref().is_some_and(|s| s.role == "host");
-                if let Some((kind, _, _)) = transport.selected_transport_route("").await {
+                let relay_label = configured_relay_label(&build_net_cfg(&g.settings));
+                if let Some((kind, _, _)) = transport.selected_transport_route(&relay_label).await {
                     let (label, relayed) = match kind {
                         TransportKind::DirectLan => ("Direct LAN".into(), false),
                         TransportKind::DirectP2p => ("Direct P2P".into(), false),
@@ -1618,6 +1680,13 @@ impl OpenRemoteAndroidNode {
                         ))
                         .await;
                 }
+                Self::spawn_diagnostics_monitor(
+                    Arc::clone(&inner),
+                    Arc::clone(&transport),
+                    Arc::clone(&seq_counter),
+                    Arc::clone(&stop_flag),
+                    !is_host,
+                );
             }
 
             let mut delta_decoder = RgbaDeltaCodec::new();
@@ -1906,6 +1975,122 @@ impl OpenRemoteAndroidNode {
         }
         emit_state(&*inner.read().await);
     }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_android_offer(
+        inner: Arc<RwLock<NodeInner>>,
+        dev_id: DeviceId,
+        permissions: SessionPermissions,
+        password: String,
+        signal: Arc<SignalSender>,
+        net_cfg: &NetworkConfig,
+        identity: IdentityKeypair,
+        stage: ConnectivityStage,
+    ) -> Result<Arc<PeerSessionTransport>, FfiError> {
+        let rtc =
+            build_rtc_configuration(net_cfg, stage).map_err(|e| FfiError::msg(e.to_string()))?;
+        let mut transport = PeerSessionTransport::new(rtc, true)
+            .await
+            .map_err(|e| FfiError::msg(e.to_string()))?;
+        let (offer, dtls_fp) = transport
+            .create_offer_sdp()
+            .await
+            .map_err(|e| FfiError::msg(e.to_string()))?;
+        let inbound_rx = transport.take_inbound_rx();
+        let candidates_rx = transport.take_local_candidates_rx();
+        let transport = Arc::new(transport);
+
+        let (handshake_ctx, hello) =
+            HandshakeContext::initiate(&identity, Some(dev_id), dtls_fp, permissions, now_ms());
+        let hello_bytes =
+            postcard::to_allocvec(&hello).map_err(|e| FfiError::msg(e.to_string()))?;
+
+        inner.write().await.pending_outgoing = Some(OutgoingPending {
+            peer_device_id: dev_id,
+            handshake_ctx,
+            requested_permissions: permissions,
+            password,
+            transport: Arc::clone(&transport),
+            signal: Arc::clone(&signal),
+            inbound_rx: Some(inbound_rx),
+            candidates_rx: Some(candidates_rx),
+        });
+
+        signal
+            .send(SignalingPayload::SdpOffer {
+                sdp: offer.sdp,
+                hello_bytes,
+            })
+            .map_err(FfiError::msg)?;
+        Ok(transport)
+    }
+
+    fn spawn_diagnostics_monitor(
+        inner: Arc<RwLock<NodeInner>>,
+        transport: Arc<PeerSessionTransport>,
+        seq_counter: Arc<AtomicU64>,
+        stop_flag: Arc<AtomicBool>,
+        send_pings: bool,
+    ) {
+        tokio::spawn(async move {
+            let mut iface_mon = NetworkInterfaceMonitor::new();
+            let _ = iface_mon.poll_changed();
+            let mut pseq = 1u64;
+            while !stop_flag.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                if stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                if send_pings {
+                    let env = WireEnvelope::new(
+                        seq_counter.fetch_add(1, Ordering::Relaxed),
+                        WireMessage::Diagnostics(DiagnosticsMessage::Ping {
+                            seq: pseq,
+                            sent_at_ms: now_ms(),
+                        }),
+                    );
+                    let _ = transport.send_encrypted(&env).await;
+                    pseq += 1;
+                }
+                let net_changed = iface_mon.poll_changed().is_some();
+                let (relay_label, cur_rtt, cur_bps) = {
+                    let g = inner.read().await;
+                    let rlabel = configured_relay_label(&build_net_cfg(&g.settings));
+                    let (rtt, bps) = g
+                        .active_session
+                        .as_ref()
+                        .map(|s| (s.rtt_ms, s.bitrate_kbps))
+                        .unwrap_or((0, 0));
+                    (rlabel, Some(rtt).filter(|v| *v > 0), bps)
+                };
+                let metrics = transport
+                    .collect_diagnostics(&relay_label, cur_rtt, cur_bps)
+                    .await;
+                let (label, relayed) = match metrics.route {
+                    TransportKind::DirectLan => ("Direct LAN".into(), false),
+                    TransportKind::DirectP2p => ("Direct P2P".into(), false),
+                    TransportKind::Relayed { relay_label } => {
+                        (format!("Relayed via {relay_label}"), true)
+                    }
+                };
+                let mut g = inner.write().await;
+                if let Some(sess) = g.active_session.as_mut() {
+                    sess.transport_label = label;
+                    sess.relayed = relayed;
+                    if metrics.rtt_ms > 0 {
+                        sess.rtt_ms = metrics.rtt_ms;
+                    }
+                    sess.packet_loss_ppm = metrics.packet_loss_ppm;
+                    sess.bitrate_kbps = metrics.bitrate_kbps;
+                }
+                if net_changed {
+                    g.last_error =
+                        Some("Local network interface change detected during session.".into());
+                }
+                emit_state(&g);
+            }
+        });
+    }
 }
 
 fn build_net_cfg(s: &AndroidAppSettings) -> NetworkConfig {
@@ -1982,6 +2167,8 @@ fn snapshot_json_inner(g: &NodeInner) -> String {
             transport_label: s.transport_label.clone(),
             relayed: s.relayed,
             rtt_ms: s.rtt_ms,
+            packet_loss_ppm: s.packet_loss_ppm,
+            bitrate_kbps: s.bitrate_kbps,
             permissions: s.guard.permissions,
             transfers: s
                 .transfers_cache

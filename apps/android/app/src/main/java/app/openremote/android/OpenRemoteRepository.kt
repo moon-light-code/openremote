@@ -90,6 +90,8 @@ data class ActiveSessionItem(
     val transportLabel: String,
     val relayed: Boolean,
     val rttMs: Int,
+    val packetLossPpm: Int = 0,
+    val bitrateKbps: Int = 0,
     val permissions: AndroidPermissionsState,
     val transfers: List<AndroidTransferItem> = emptyList()
 )
@@ -524,6 +526,8 @@ class OpenRemoteRepository(private val context: Context) {
                     transportLabel = it.getString("transport_label"),
                     relayed = it.getBoolean("relayed"),
                     rttMs = it.optInt("rtt_ms", 0),
+                    packetLossPpm = it.optInt("packet_loss_ppm", 0),
+                    bitrateKbps = it.optInt("bitrate_kbps", 0),
                     permissions = AndroidPermissionsState.fromJson(it.optJSONObject("permissions")),
                     transfers = transfers
                 )

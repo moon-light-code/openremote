@@ -399,7 +399,11 @@ private fun SessionTab(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("${sess.peerName} (${sess.transportLabel})", fontWeight = FontWeight.Bold)
-                Text("SAS: ${sess.sasCode} · RTT: ${sess.rttMs} ms", style = MaterialTheme.typography.bodySmall)
+                val lossPct = String.format("%.2f%%", sess.packetLossPpm / 10000.0)
+                Text(
+                    "SAS: ${sess.sasCode} · RTT: ${sess.rttMs} ms · Loss: $lossPct · ${sess.bitrateKbps} kbps",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
             OutlinedButton(onClick = { showTransfers = !showTransfers }) {
                 Text("Files (${sess.transfers.size})")
@@ -413,6 +417,21 @@ private fun SessionTab(
                 onClick = onEmergencyDisconnect,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) { Text("Disconnect") }
+        }
+
+        if (sess.relayed) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFFF59E0B).copy(alpha = 0.16f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Relayed Connection: Direct P2P could not traverse NAT, so encrypted traffic is flowing via your configured TURN relay (${sess.transportLabel}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
         }
 
         if (showTransfers) {

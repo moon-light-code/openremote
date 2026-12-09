@@ -1,7 +1,8 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
-use openremote_protocol::WireEnvelope;
+use openremote_protocol::{TransportKind, WireEnvelope};
 use openremote_security::SessionCipher;
 use tokio::sync::{mpsc, watch, Mutex};
 use webrtc::api::media_engine::MediaEngine;
@@ -14,8 +15,10 @@ use webrtc::ice_transport::ice_connection_state::RTCIceConnectionState;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use webrtc::peer_connection::RTCPeerConnection;
+use webrtc::stats::StatsReportType;
 
 use crate::error::NetworkError;
+use crate::monitor::ConnectionQualityMetrics;
 use crate::sdp::{classify_candidate_pair_debug, extract_sdp_dtls_fingerprint};
 
 const CONTROL_CHANNEL_LABEL: &str = "openremote-ctrl";
@@ -241,6 +244,20 @@ impl PeerSessionTransport {
         *self.ice_state_rx.borrow()
     }
 
+    pub async fn wait_ready_with_timeout(&self, timeout: Duration) -> Result<(), NetworkError> {
+        let mut rx = self.dc_open_rx.clone();
+        tokio::time::timeout(timeout, async {
+            while !*rx.borrow() {
+                if rx.changed().await.is_err() {
+                    return Err(NetworkError::ChannelNotOpen);
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| NetworkError::ChannelNotOpen)?
+    }
+
     pub async fn selected_transport_route(
         &self,
         relay_label: &str,
@@ -252,6 +269,58 @@ impl PeerSessionTransport {
         let pair_debug = format!("{pair:?}");
         let kind = classify_candidate_pair_debug(&pair_debug, relay_label);
         Some((kind, pair_debug, String::new()))
+    }
+
+    pub async fn collect_diagnostics(
+        &self,
+        relay_label: &str,
+        measured_rtt_ms: Option<u32>,
+        fallback_bitrate_kbps: u32,
+    ) -> ConnectionQualityMetrics {
+        let (route, local_cand, remote_cand) = self
+            .selected_transport_route(relay_label)
+            .await
+            .unwrap_or((TransportKind::DirectP2p, String::new(), String::new()));
+
+        let report = self.pc.get_stats().await;
+        let mut best_rtt_ms = 0u32;
+        let mut best_loss_ppm = 0u32;
+        let mut best_bitrate_kbps = fallback_bitrate_kbps;
+
+        for entry in report.reports.values() {
+            if let StatsReportType::CandidatePair(cp) = entry {
+                if cp.nominated || best_rtt_ms == 0 {
+                    if cp.current_round_trip_time > 0.0 {
+                        best_rtt_ms = (cp.current_round_trip_time * 1000.0).round() as u32;
+                    }
+                    if cp.available_outgoing_bitrate > 0.0 {
+                        best_bitrate_kbps =
+                            ((cp.available_outgoing_bitrate / 1000.0).round() as u32).max(1);
+                    }
+                    if cp.requests_sent > cp.responses_received && cp.requests_sent > 2 {
+                        let lost = cp.requests_sent.saturating_sub(cp.responses_received);
+                        best_loss_ppm = ((lost.saturating_mul(1_000_000)) / cp.requests_sent)
+                            .min(1_000_000) as u32;
+                    }
+                    if cp.nominated {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if best_rtt_ms == 0 {
+            best_rtt_ms = measured_rtt_ms.unwrap_or(0);
+        }
+
+        ConnectionQualityMetrics {
+            route,
+            local_candidate: local_cand,
+            remote_candidate: remote_cand,
+            rtt_ms: best_rtt_ms,
+            packet_loss_ppm: best_loss_ppm,
+            bitrate_kbps: best_bitrate_kbps,
+        }
     }
 
     pub async fn close(&self) -> Result<(), NetworkError> {
@@ -444,8 +513,23 @@ mod tests {
         if let Some((route, _, _)) = init.selected_transport_route("").await {
             assert_eq!(route, TransportKind::DirectLan);
         }
+        let metrics = init.collect_diagnostics("", Some(3), 1200).await;
+        assert!(metrics.rtt_ms > 0);
+        assert!(metrics.bitrate_kbps > 0);
 
         let _ = init.close().await;
         let _ = resp.close().await;
+    }
+
+    #[tokio::test]
+    async fn wait_ready_with_timeout_fails_when_peer_does_not_answer() {
+        let net_cfg = NetworkConfig::default();
+        let rtc = build_rtc_configuration(&net_cfg, ConnectivityStage::DirectFirst).unwrap();
+        let transport = PeerSessionTransport::new(rtc, true).await.unwrap();
+        let res = transport
+            .wait_ready_with_timeout(Duration::from_millis(60))
+            .await;
+        assert!(matches!(res, Err(NetworkError::ChannelNotOpen)));
+        let _ = transport.close().await;
     }
 }
