@@ -1800,7 +1800,7 @@ impl AppRuntime {
         signal: Arc<SignalSender>,
     ) {
         let now = now_ms();
-        let (identity, net_cfg, revocations, peer_name) = {
+        let (identity, net_cfg, revocations, peer_name, is_retry) = {
             let mut g = self.inner.write().await;
             if !g.hosting_active || g.device_store.is_blocked(&from_device_id) {
                 let _ = signal.send(SignalingPayload::Hangup {
@@ -1827,7 +1827,6 @@ impl AppRuntime {
                         .map(|t| t.nickname.clone())
                 })
                 .unwrap_or_else(|| from_device_id.short_fingerprint());
-            let mut g = self.inner.write().await;
             let is_retry = matches!(
                 g.last_offer_from,
                 Some((prev, ts)) if prev == from_device_id && now.saturating_sub(ts) < 45_000

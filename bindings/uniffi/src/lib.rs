@@ -1378,7 +1378,7 @@ impl OpenRemoteAndroidNode {
         match payload {
             SignalingPayload::SdpOffer { sdp, hello_bytes } => {
                 let now = now_ms();
-                let (identity, net_cfg, revocations, peer_name) = {
+                let (identity, net_cfg, revocations, peer_name, is_retry) = {
                     let mut g = inner.write().await;
                     if !g.hosting_active || g.device_store.is_blocked(&from) {
                         let _ = signal.send(SignalingPayload::Hangup {
@@ -1397,7 +1397,6 @@ impl OpenRemoteAndroidNode {
                         .get(&from)
                         .map(|p| p.announcement.display_name.clone())
                         .unwrap_or_else(|| from.short_fingerprint());
-                    let mut g = inner.write().await;
                     let is_retry = matches!(
                         g.last_offer_from,
                         Some((prev, ts)) if prev == from && now.saturating_sub(ts) < 45_000
