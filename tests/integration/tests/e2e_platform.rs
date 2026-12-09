@@ -31,7 +31,7 @@ use openremote_signaling::{
 };
 use openremote_signaling_server::SignalingServerConfig;
 use webrtc::ice_transport::ice_candidate::RTCIceCandidateInit;
-use webrtc::ice_transport::policy::ice_transport_policy::RTCIceTransportPolicy;
+use webrtc::peer_connection::policy::ice_transport_policy::RTCIceTransportPolicy;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
