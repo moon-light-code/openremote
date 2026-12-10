@@ -1,0 +1,208 @@
+name: Publish GitHub Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (e.g. v0.1.0)"
+        required: false
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Installers
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/windows/src-tauri"
+
+      - name: Install Windows UI dependencies
+        working-directory: apps/windows/ui
+        run: npm install
+
+      - name: Build Windows UI
+        working-directory: apps/windows/ui
+        run: npm run build
+
+      - name: Build Tauri Release & NSIS/MSI Installers
+        working-directory: apps/windows
+        run: npx --prefix ui tauri build --bundles nsis,msi
+
+      - name: Collect Windows Release Files
+        shell: pwsh
+        run: |
+          $out = "dist-windows"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $roots = @("target/release/bundle", "apps/windows/src-tauri/target/release/bundle") | Where-Object { Test-Path $_ }
+          $bundles = Get-ChildItem -Path $roots -Recurse -Include *.exe,*.msi
+          if (-not $bundles -or $bundles.Count -eq 0) {
+            throw "Expected at least one Windows NSIS/MSI installer artifact"
+          }
+          $bundles | Copy-Item -Destination $out
+          $sums = Get-ChildItem $out -File | Where-Object { $_.Name -ne "SHA256SUMS-windows.txt" } | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-String
+          Set-Content -Path "$out/SHA256SUMS-windows.txt" -Value $sums -Encoding utf8
+
+      - name: Upload Windows Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist-windows/
+
+  build-android:
+    name: Build Android APK & AAB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK & NDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKM="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)"
+          if [ -z "$SDKM" ]; then
+            echo "sdkmanager not found under $SDK_ROOT" >&2
+            exit 1
+          fi
+          echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          (yes | "$SDKM" --licenses > /dev/null) || true
+          "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          NDK_PATH="${ANDROID_NDK_ROOT:-}"
+          if [ -z "$NDK_PATH" ] || [ ! -d "$NDK_PATH" ]; then
+            NDK_PATH="$SDK_ROOT/ndk/27.2.12479018"
+            "$SDKM" "ndk;27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
+
+      - name: Setup Rust with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "bindings/uniffi"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Rust UniFFI shared libraries
+        run: |
+          chmod +x scripts/build-android-rust.sh
+          ./scripts/build-android-rust.sh
+
+      - name: Configure optional release signing from secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/android/release.keystore
+            cat <<EOF > apps/android/keystore.properties
+          storeFile=release.keystore
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+          fi
+
+      - name: Build Android Unit Tests, APKs & AAB
+        working-directory: apps/android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease bundleRelease --no-daemon
+
+      - name: Cleanup transient signing files
+        if: always()
+        run: rm -f apps/android/release.keystore apps/android/keystore.properties
+
+      - name: Collect Android Release Files
+        shell: bash
+        run: |
+          mkdir -p dist-android
+          for f in apps/android/app/build/outputs/apk/debug/*.apk; do
+            [ -f "$f" ] && cp "$f" "dist-android/OpenRemote-0.1.0-android-debug.apk"
+          done
+          for f in apps/android/app/build/outputs/apk/release/*.apk; do
+            [ -f "$f" ] && cp "$f" "dist-android/OpenRemote-0.1.0-android-release.apk"
+          done
+          for f in apps/android/app/build/outputs/bundle/release/*.aab; do
+            [ -f "$f" ] && cp "$f" "dist-android/OpenRemote-0.1.0-android-release.aab"
+          done
+          ls -la dist-android/
+          (cd dist-android && sha256sum *.apk *.aab > SHA256SUMS-android.txt)
+
+      - name: Upload Android Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist-android/
+
+  publish-release:
+    name: Publish to GitHub Releases
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Windows Assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: release-upload
+
+      - name: Download Android Assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: release-upload
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${TAG_INPUT:-v0.1.0}"
+          fi
+          echo "Publishing GitHub Release: $TAG"
+          ls -la release-upload/
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber release-upload/*
+          else
+            gh release create "$TAG" --target "${{ github.sha }}" --title "OpenRemote $TAG" --generate-notes release-upload/*
+          fi
